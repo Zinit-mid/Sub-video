@@ -139,7 +139,10 @@ def _ensure_env_file() -> None:
     if not ENV_FILE.exists():
         example = SERVER_DIR / ".env.example"
         if example.exists():
-            ENV_FILE.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            try:
+                ENV_FILE.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            except OSError:
+                pass
 
 
 def main() -> None:

@@ -8,7 +8,24 @@ from dataclasses import dataclass
 from pathlib import Path
 
 SERVER_DIR = Path(__file__).resolve().parent
-DATA_DIR = SERVER_DIR / "data"
+
+
+def _resolve_data_dir() -> Path:
+    preferred = SERVER_DIR / "data"
+    try:
+        preferred.mkdir(parents=True, exist_ok=True)
+        probe = preferred / ".write_test"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return preferred
+    except OSError:
+        local_app = os.environ.get("LOCALAPPDATA")
+        fallback = Path(local_app) / "SubVideo" if local_app else Path.home() / ".subvideo"
+        fallback.mkdir(parents=True, exist_ok=True)
+        return fallback
+
+
+DATA_DIR = _resolve_data_dir()
 CACHE_DIR = DATA_DIR / "cache"
 TOKEN_FILE = DATA_DIR / "token.txt"
 ENV_FILE = SERVER_DIR / ".env"

@@ -13,7 +13,7 @@ echo Dang khoi dong SubVideo Local Server bang: %PY%
 "%PY%" -m server.main
 if errorlevel 1 (
     echo.
-    echo [LOI] Khong chay duoc may chu. Hay kiem tra da cai moi truong Python (.venv) chua.
+    echo [LOI] Khong chay duoc may chu. Hay kiem tra da cai moi truong Python .venv chua.
 )
 echo.
 pause
