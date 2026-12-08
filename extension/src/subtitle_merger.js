@@ -1,10 +1,11 @@
-// Phân tích phụ đề YouTube (json3 / XML) và ghép các mảnh phụ đề cắt vụn thành câu trọn ý.
+// Phân tích phụ đề YouTube (json3 / XML), WebVTT / SRT và ghép các mảnh phụ đề cắt vụn thành câu trọn ý.
 
 window.SubVideoMerger = (() => {
   const TERMINAL_PUNCT_RE = /[.?!…。？！]["'”’)\]]*$/;
   const SOFT_PUNCT_RE = /[,;:、，；：]$/;
   const NOISE_ONLY_RE = /^(\[[^\]]+\]|\([^)]+\)|♪+|♫+|\s)+$/;
   const INLINE_NOISE_RE = /\[(music|applause|laughter|cheering|âm nhạc|vỗ tay|tiếng cười|nhạc)\]/gi;
+  const HTML_TAG_RE = /<[^>]+>/g;
 
   function fnv1aHex(str) {
     let h = 0x811c9dc5;
@@ -17,6 +18,7 @@ window.SubVideoMerger = (() => {
 
   function cleanText(raw) {
     return String(raw || "")
+      .replace(HTML_TAG_RE, " ")
       .replace(/\r?\n/g, " ")
       .replace(INLINE_NOISE_RE, " ")
       .replace(/[♪♫]/g, " ")
@@ -28,6 +30,58 @@ window.SubVideoMerger = (() => {
     const el = document.createElement("textarea");
     el.innerHTML = str;
     return el.value;
+  }
+
+  function parseTimestampToMs(raw) {
+    const clean = String(raw || "").trim().replace(",", ".");
+    const parts = clean.split(":").map((p) => parseFloat(p));
+    if (parts.some((n) => Number.isNaN(n))) return -1;
+    if (parts.length === 3) {
+      return Math.round((parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000);
+    }
+    if (parts.length === 2) {
+      return Math.round((parts[0] * 60 + parts[1]) * 1000);
+    }
+    return -1;
+  }
+
+  function parseVttOrSrt(bodyText) {
+    const lines = String(bodyText || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+    const cues = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i].trim();
+      if (!line || line === "WEBVTT" || line.startsWith("NOTE") || line.startsWith("STYLE")) {
+        i += 1;
+        continue;
+      }
+
+      if (line.includes("-->")) {
+        const arrowIdx = line.indexOf("-->");
+        const startStr = line.slice(0, arrowIdx).trim();
+        const endStr = line.slice(arrowIdx + 3).trim().split(/\s+/)[0];
+        const startMs = parseTimestampToMs(startStr);
+        const endMs = parseTimestampToMs(endStr);
+
+        const textLines = [];
+        i += 1;
+        while (i < lines.length && lines[i].trim() !== "") {
+          textLines.push(lines[i].trim());
+          i += 1;
+        }
+
+        const text = cleanText(decodeHtmlEntities(textLines.join(" ")));
+        if (startMs >= 0 && endMs > startMs && text && !NOISE_ONLY_RE.test(text)) {
+          cues.push({ startMs, endMs, text });
+        }
+        continue;
+      }
+
+      i += 1;
+    }
+
+    return cues;
   }
 
   function parseJson3(bodyText) {
@@ -46,7 +100,6 @@ window.SubVideoMerger = (() => {
       const startMs = Math.max(0, Math.round(ev.tStartMs));
       let durMs = typeof ev.dDurationMs === "number" && ev.dDurationMs > 0 ? Math.round(ev.dDurationMs) : 0;
 
-      // Nếu sự kiện không có dDurationMs, ước lượng dựa theo sự kiện kế tiếp
       if (!durMs) {
         const nextEv = events[i + 1];
         if (nextEv && typeof nextEv.tStartMs === "number" && nextEv.tStartMs > startMs) {
@@ -117,10 +170,12 @@ window.SubVideoMerger = (() => {
         return [];
       }
     }
+    if (trimmed.includes("-->")) {
+      return parseVttOrSrt(trimmed);
+    }
     return [];
   }
 
-  // Loại bỏ lặp chữ ở ranh giới giữa hai mảnh ASR cuộn
   function appendTextSmart(base, addition) {
     if (!base) return addition;
     if (!addition) return base;
@@ -148,7 +203,6 @@ window.SubVideoMerger = (() => {
   function mergeIntoSentences(rawCues) {
     if (!Array.isArray(rawCues) || rawCues.length === 0) return [];
 
-    // Sắp xếp theo thời gian bắt đầu và loại bỏ trùng lặp liên tiếp
     const sorted = [...rawCues].sort((a, b) => a.startMs - b.startMs);
     const deduped = [];
     for (const cue of sorted) {
@@ -157,7 +211,6 @@ window.SubVideoMerger = (() => {
         prev.endMs = Math.max(prev.endMs, cue.endMs);
         continue;
       }
-      // Cắt phần chồng lấn thời gian nhẹ của ASR (thường sự kiện ASR cũ có dDurationMs kéo dài tới tận sự kiện sau)
       if (prev && prev.endMs > cue.startMs && cue.startMs > prev.startMs) {
         prev.endMs = cue.startMs;
       }
@@ -199,7 +252,7 @@ window.SubVideoMerger = (() => {
         const shouldBreakBefore =
           gapMs >= 600 ||
           (endsSentence && (current.text.length >= 22 || gapMs >= 200)) ||
-          (endsClause && projectedDurMs >= 4500) ||
+          (endsClause && current.text.length >= 28 && projectedDurMs >= 5000) ||
           projectedDurMs >= 6200 ||
           projectedLen >= 135;
 
@@ -212,7 +265,6 @@ window.SubVideoMerger = (() => {
         }
       }
 
-      // Nếu bản thân câu hiện tại vừa kết thúc bằng dấu câu rõ và đã đủ dài
       if (current && TERMINAL_PUNCT_RE.test(current.text) && current.text.length >= 35) {
         flushCurrent();
       }
@@ -220,7 +272,6 @@ window.SubVideoMerger = (() => {
 
     flushCurrent();
 
-    // Đảm bảo không có 2 câu nào chồng thời gian nhau
     for (let i = 0; i < sentences.length - 1; i += 1) {
       if (sentences[i].endMs > sentences[i + 1].startMs) {
         sentences[i].endMs = Math.max(sentences[i].startMs + 400, sentences[i + 1].startMs - 20);
@@ -232,6 +283,7 @@ window.SubVideoMerger = (() => {
 
   return {
     parseTimedtext,
+    parseVttOrSrt,
     mergeIntoSentences,
   };
 })();

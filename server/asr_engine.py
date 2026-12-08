@@ -1,0 +1,167 @@
+"""Wrapper tùy chọn cho faster-whisper (MIT) đọc trực tiếp WAV 16 kHz PCM — không cần FFmpeg."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import threading
+import wave
+from typing import Any
+
+import numpy as np
+
+from .config import Settings
+
+
+class ASRError(RuntimeError):
+    def __init__(self, message: str, status_code: int = 503) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def _decode_wav_mono_16k(wav_bytes: bytes) -> np.ndarray:
+    """Giải mã WAV 16-bit PCM sang float32 [-1, 1] bằng thư viện chuẩn Python (không cần FFmpeg)."""
+    try:
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            channels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            frames = wf.readframes(wf.getnframes())
+    except Exception as exc:
+        raise ASRError(f"Dữ liệu âm thanh WAV không hợp lệ: {exc}", status_code=400) from exc
+
+    if sampwidth != 2:
+        raise ASRError("Chỉ hỗ trợ âm thanh PCM 16-bit WAV.", status_code=400)
+
+    audio = np.frombuffer(frames, dtype="<i2").astype(np.float32) / 32768.0
+    if channels > 1:
+        audio = audio.reshape(-1, channels).mean(axis=1)
+    return audio
+
+
+class WhisperEngine:
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._lock = threading.Lock()
+        self._model: Any = None
+        self._loading = False
+        self._error: str | None = None
+        self._active_device = ""
+
+    def is_installed(self) -> bool:
+        return importlib.util.find_spec("faster_whisper") is not None
+
+    def status(self) -> dict[str, Any]:
+        installed = self.is_installed()
+        ready = self._model is not None
+        if not installed:
+            note = "Chưa cài faster-whisper (tùy chọn, chỉ cần khi xem video không có phụ đề: pip install faster-whisper)."
+        elif self._error:
+            note = self._error
+        elif self._loading:
+            note = f"Đang nạp Whisper ({self._settings.whisper_model})..."
+        elif ready:
+            note = f"Sẵn sàng ({self._settings.whisper_model} / {self._active_device})"
+        else:
+            note = f"Đã cài ({self._settings.whisper_model}), sẽ tự nạp khi bật chế độ nghe giọng."
+
+        return {
+            "installed": installed,
+            "loading": self._loading,
+            "ready": ready,
+            "model": self._settings.whisper_model,
+            "device": self._active_device,
+            "error": self._error,
+            "note": note,
+        }
+
+    def ensure_loaded(self) -> None:
+        if self._model is not None:
+            return
+        with self._lock:
+            if self._model is not None:
+                return
+            if not self.is_installed():
+                self._error = "Chưa cài gói faster-whisper. Chạy `pip install faster-whisper` trong môi trường Python của máy chủ."
+                raise ASRError(self._error, status_code=503)
+
+            self._loading = True
+            self._error = None
+            try:
+                from faster_whisper import WhisperModel
+
+                pref_dev = self._settings.whisper_device
+                candidates: list[tuple[str, str]]
+                if pref_dev == "cpu":
+                    candidates = [("cpu", "int8")]
+                elif pref_dev == "cuda":
+                    candidates = [("cuda", "int8_float16"), ("cuda", "float16"), ("cpu", "int8")]
+                else:
+                    candidates = [("cuda", "int8_float16"), ("cpu", "int8")]
+
+                last_exc: Exception | None = None
+                for dev, ctype in candidates:
+                    try:
+                        model = WhisperModel(
+                            self._settings.whisper_model,
+                            device=dev,
+                            compute_type=ctype,
+                        )
+                        self._model = model
+                        self._active_device = f"{dev}:{ctype}"
+                        print(f"[Whisper] Đã nạp model {self._settings.whisper_model} trên {self._active_device}.")
+                        return
+                    except Exception as exc:
+                        last_exc = exc
+                        continue
+
+                raise RuntimeError(str(last_exc or "Không thể khởi tạo WhisperModel"))
+            except Exception as exc:
+                self._error = f"Không nạp được faster-whisper: {exc}"
+                print(f"[Whisper] LỖI: {self._error}")
+                raise ASRError(self._error, status_code=503) from exc
+            finally:
+                self._loading = False
+
+    def transcribe_wav(self, wav_bytes: bytes, language: str | None = None) -> dict[str, Any]:
+        audio = _decode_wav_mono_16k(wav_bytes)
+        if audio.size < 1600:  # < 0.1 giây
+            return {"language": language or "", "text": "", "segments": []}
+
+        # Bỏ qua đoạn quá nhỏ / im lặng
+        rms = float(np.sqrt(np.mean(audio * audio)))
+        if rms < 0.004:
+            return {"language": language or "", "text": "", "segments": []}
+
+        self.ensure_loaded()
+        lang_arg = None if not language or language == "auto" else language.strip()
+
+        with self._lock:
+            try:
+                seg_iter, info = self._model.transcribe(
+                    audio,
+                    language=lang_arg,
+                    beam_size=2,
+                    vad_filter=True,
+                    condition_on_previous_text=False,
+                )
+                segments = []
+                texts = []
+                for seg in seg_iter:
+                    t = str(seg.text or "").strip()
+                    if t:
+                        texts.append(t)
+                        segments.append(
+                            {
+                                "start": round(float(seg.start), 2),
+                                "end": round(float(seg.end), 2),
+                                "text": t,
+                            }
+                        )
+                detected_lang = getattr(info, "language", "") or (lang_arg or "")
+                return {
+                    "language": detected_lang,
+                    "text": " ".join(texts).strip(),
+                    "segments": segments,
+                }
+            except Exception as exc:
+                raise ASRError(f"Whisper lỗi khi nhận dạng: {exc}", status_code=500) from exc

@@ -33,6 +33,9 @@ def _attach_cors(resp: Response, origin: str) -> Response:
         resp.headers["Access-Control-Allow-Headers"] = (
             "Content-Type, X-SubVideo-Token, X-SubVideo-Extension-Id"
         )
+        resp.headers["Access-Control-Expose-Headers"] = (
+            "X-SubVideo-Duration-Ms, X-SubVideo-Cached, X-SubVideo-Voice"
+        )
         resp.headers["Access-Control-Allow-Private-Network"] = "true"
         resp.headers["Vary"] = "Origin"
     return resp

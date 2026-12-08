@@ -1,5 +1,7 @@
-// Service Worker: dịch phụ đề trực tiếp từ Chrome (không cần máy chủ cục bộ)
-// và lưu cache bản dịch theo từng videoId trong IndexedDB.
+// Service Worker:
+// - Mốc 1: Dịch phụ đề độc lập trong Chrome (Gemini / Claude / Groq / OpenAI / DeepSeek / OpenRouter) + cache IndexedDB.
+// - Mốc 2: Gọi máy chủ cục bộ 127.0.0.1 (/tts) khi người dùng bật Lồng tiếng VieNeu-TTS.
+// - Mốc 3: Hỗ trợ trang web HTML5 khác (trừ Netflix/DRM) và Whisper trực tiếp (tabCapture + offscreen -> /asr).
 
 const PROVIDERS = {
   gemini: {
@@ -46,6 +48,25 @@ const PROVIDERS = {
   },
 };
 
+const DRM_BLOCKED_HOSTS = [
+  "netflix.com",
+  "disneyplus.com",
+  "hbomax.com",
+  "max.com",
+  "primevideo.com",
+  "tv.apple.com",
+  "hulu.com",
+  "peacocktv.com",
+  "paramountplus.com",
+  "crunchyroll.com",
+  "fptplay.vn",
+  "vieon.vn",
+  "tv360.vn",
+  "kplus.vn",
+  "galaxyplay.vn",
+  "spotify.com",
+];
+
 const DEFAULT_SETTINGS = {
   provider: "gemini",
   apiKey: "",
@@ -53,6 +74,14 @@ const DEFAULT_SETTINGS = {
   customBaseUrl: "",
   glossary: [],
   enabled: false,
+  dubbingEnabled: false,
+  dubVolume: 1.0,
+  duckRatio: 0.2,
+  baseSpeed: 1.0,
+  offsetMs: 0,
+  serverPort: 18765,
+  serverToken: "",
+  vieneuVoice: "",
 };
 
 const DB_NAME = "SubVideoCacheDB";
@@ -61,6 +90,30 @@ const STORE_VIDEOS = "videos";
 const MAX_CACHED_VIDEOS = 100;
 
 let dbPromise = null;
+let whisperTabId = null;
+let whisperTitle = "";
+let whisperContext = [];
+let asrBusy = false;
+
+function isBlockedDrmUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl || "");
+    if (u.protocol !== "http:" && u.protocol !== "https:") return true;
+    const h = u.hostname.toLowerCase();
+    return DRM_BLOCKED_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
+  } catch (_e) {
+    return true;
+  }
+}
+
+function isYouTubeUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl || "");
+    return u.hostname === "www.youtube.com" || u.hostname === "youtube.com";
+  } catch (_e) {
+    return false;
+  }
+}
 
 function openCacheDb() {
   if (dbPromise) return dbPromise;
@@ -114,7 +167,6 @@ async function idbSaveSegments(videoId, { sourceLang, isNativeVi, model, glossar
     tx.onerror = () => reject(tx.error);
   });
 
-  // Giữ gọn cache tối đa MAX_CACHED_VIDEOS video gần nhất
   await trimOldCacheVideos(db);
 }
 
@@ -132,9 +184,7 @@ async function trimOldCacheVideos(db) {
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_VIDEOS, "readwrite");
       const store = tx.objectStore(STORE_VIDEOS);
-      for (const item of toDelete) {
-        store.delete(item.videoId);
-      }
+      for (const item of toDelete) store.delete(item.videoId);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -179,6 +229,14 @@ async function getSettings() {
     customBaseUrl: typeof stored.customBaseUrl === "string" ? stored.customBaseUrl.trim() : "",
     glossary: Array.isArray(stored.glossary) ? stored.glossary : [],
     enabled: Boolean(stored.enabled),
+    dubbingEnabled: Boolean(stored.dubbingEnabled),
+    dubVolume: stored.dubVolume !== undefined ? Number(stored.dubVolume) : DEFAULT_SETTINGS.dubVolume,
+    duckRatio: stored.duckRatio !== undefined ? Number(stored.duckRatio) : DEFAULT_SETTINGS.duckRatio,
+    baseSpeed: stored.baseSpeed !== undefined ? Number(stored.baseSpeed) : DEFAULT_SETTINGS.baseSpeed,
+    offsetMs: stored.offsetMs !== undefined ? Number(stored.offsetMs) : DEFAULT_SETTINGS.offsetMs,
+    serverPort: Number(stored.serverPort) || DEFAULT_SETTINGS.serverPort,
+    serverToken: typeof stored.serverToken === "string" ? stored.serverToken.trim() : "",
+    vieneuVoice: typeof stored.vieneuVoice === "string" ? stored.vieneuVoice.trim() : "",
   };
 }
 
@@ -189,7 +247,6 @@ function resolveProviderConfig(cfg) {
   let model = cfg.model || preset.defaultModel;
   let protocol = preset.protocol;
 
-  // Tự bảo vệ nếu người dùng dán key Claude (sk-ant-) nhưng quên chọn lại dropdown
   if (cfg.apiKey.startsWith("sk-ant-") && provider === "gemini") {
     provider = "claude";
     preset = PROVIDERS.claude;
@@ -204,9 +261,7 @@ function resolveProviderConfig(cfg) {
 function extractJsonArray(rawText) {
   let text = String(rawText || "").trim();
   const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence) {
-    text = fence[1].trim();
-  }
+  if (fence) text = fence[1].trim();
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -218,9 +273,7 @@ function extractJsonArray(rawText) {
   if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.items)) {
     parsed = parsed.items;
   }
-  if (!Array.isArray(parsed)) {
-    throw new Error("Phản hồi không phải mảng JSON.");
-  }
+  if (!Array.isArray(parsed)) throw new Error("Phản hồi không phải mảng JSON.");
   return parsed;
 }
 
@@ -228,7 +281,26 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) {
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(bin);
+}
+
+function base64ToUint8Array(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+// --- 1. Gọi LLM API dịch trực tiếp từ Chrome ---
+
+async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) {
   if (!cfg.apiKey) {
     return {
       ok: false,
@@ -273,6 +345,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
     body = {
       model: resolved.model,
       temperature: 0.2,
+      max_tokens: maxTokens,
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userContent },
@@ -283,18 +356,29 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
   let lastError = null;
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let resp;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
     try {
       resp = await fetch(url, {
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
-    } catch (_err) {
-      return {
+    } catch (err) {
+      clearTimeout(timer);
+      const isTimeout = err && err.name === "AbortError";
+      lastError = {
         ok: false,
-        status: 0,
-        error: "Không kết nối được tới API dịch. Kiểm tra kết nối Internet hoặc tên miền API.",
+        status: isTimeout ? 504 : 0,
+        error: isTimeout
+          ? "API dịch phản hồi quá lâu (>25 giây). Đang tự thử lại..."
+          : "Không kết nối được tới API dịch. Kiểm tra kết nối Internet.",
       };
+      if (attempt === 0 && isTimeout) continue;
+      return lastError;
+    } finally {
+      clearTimeout(timer);
     }
 
     if (resp.status === 401 || resp.status === 403) {
@@ -304,20 +388,18 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
         error: `API key ${PROVIDERS[resolved.provider]?.label || ""} không hợp lệ hoặc không có quyền dùng model "${resolved.model}".`,
       };
     }
-
     if (resp.status === 404) {
       return {
         ok: false,
         status: 404,
-        error: `Model "${resolved.model}" không tồn tại hoặc tài khoản chưa hỗ trợ. Hãy đổi tên model trong popup.`,
+        error: `Model "${resolved.model}" không tồn tại. Hãy đổi tên model trong popup.`,
       };
     }
-
     if (resp.status === 429) {
       lastError = {
         ok: false,
         status: 429,
-        error: "API dịch đang chạm giới hạn tốc độ (HTTP 429). Vui lòng đợi ít giây rồi thử lại.",
+        error: "API dịch đang chạm giới hạn tốc độ (HTTP 429). Vui lòng đợi ít giây.",
       };
       if (attempt === 0) {
         await sleep(2200);
@@ -325,13 +407,8 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
       }
       return lastError;
     }
-
     if (resp.status >= 500) {
-      lastError = {
-        ok: false,
-        status: resp.status,
-        error: `Máy chủ API dịch tạm lỗi (HTTP ${resp.status}).`,
-      };
+      lastError = { ok: false, status: resp.status, error: `API dịch tạm lỗi (HTTP ${resp.status}).` };
       if (attempt === 0) {
         await sleep(1200);
         continue;
@@ -349,11 +426,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
           (Array.isArray(errJson) && errJson[0]?.error?.message);
         if (msg) shortErr = msg;
       } catch (_e) {}
-      return {
-        ok: false,
-        status: resp.status,
-        error: `API dịch từ chối (HTTP ${resp.status}): ${shortErr}`,
-      };
+      return { ok: false, status: resp.status, error: `API dịch từ chối (HTTP ${resp.status}): ${shortErr}` };
     }
 
     try {
@@ -361,16 +434,13 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 2048 }) 
       let content = "";
       if (resolved.protocol === "anthropic") {
         const blocks = Array.isArray(data.content) ? data.content : [];
-        content = blocks
-          .filter((b) => b && b.type === "text")
-          .map((b) => b.text || "")
-          .join("");
+        content = blocks.filter((b) => b && b.type === "text").map((b) => b.text || "").join("");
       } else {
         content = data?.choices?.[0]?.message?.content || "";
       }
       return { ok: true, content, model: resolved.model, usage: data.usage || {} };
     } catch (_err) {
-      return { ok: false, status: 502, error: "Không đọc được JSON trả về từ API dịch." };
+      return { ok: false, status: 502, error: "Không đọc được JSON từ API dịch." };
     }
   }
 
@@ -431,7 +501,7 @@ async function handleTranslate(payload) {
     });
 
     const systemPrompt =
-      "Bạn là biên dịch viên lồng tiếng Việt chuyên nghiệp cho video YouTube. " +
+      "Bạn là biên dịch viên lồng tiếng Việt chuyên nghiệp cho video. " +
       "Nhiệm vụ: dịch các câu phụ đề sang tiếng Việt tự nhiên, dễ nghe, ngắn gọn để người đọc kịp trong khung thời gian duration_sec " +
       "(cố gắng không vượt quá max_syllables âm tiết). " +
       "Quy tắc bắt buộc:\n" +
@@ -455,7 +525,7 @@ async function handleTranslate(payload) {
       const apiRes = await callLlmRaw(cfg, {
         systemPrompt,
         userContent: JSON.stringify(userPayload),
-        maxTokens: 2048,
+        maxTokens: 4096,
       });
       if (!apiRes.ok) return apiRes;
       usedModel = apiRes.model || usedModel;
@@ -471,15 +541,23 @@ async function handleTranslate(payload) {
     }
 
     const byId = new Map();
-    for (const entry of parsed || []) {
+    const parsedList = Array.isArray(parsed) ? parsed : [];
+    for (const entry of parsedList) {
       if (entry && entry.id !== undefined && typeof entry.vi === "string") {
         byId.set(Number(entry.id), entry.vi.trim());
       }
     }
 
     const toStore = {};
-    for (const item of missing) {
-      const vi = byId.get(Number(item.id)) || "";
+    for (let idx = 0; idx < missing.length; idx += 1) {
+      const item = missing[idx];
+      let vi = byId.get(Number(item.id)) || "";
+      if (!vi && parsedList.length === missing.length) {
+        const posEntry = parsedList[idx];
+        if (posEntry && typeof posEntry.vi === "string") {
+          vi = posEntry.vi.trim();
+        }
+      }
       if (vi) {
         resultsByKey.set(item.key, { id: item.id, key: item.key, vi, cached: false });
         toStore[item.key] = {
@@ -495,7 +573,7 @@ async function handleTranslate(payload) {
       }
     }
 
-    if (Object.keys(toStore).length > 0) {
+    if (Object.keys(toStore).length > 0 && videoId !== "__live__") {
       try {
         await idbSaveSegments(videoId, {
           sourceLang: payload.source_lang || "en",
@@ -517,8 +595,288 @@ async function handleTranslate(payload) {
   };
 }
 
+// --- 2. Gọi máy chủ cục bộ 127.0.0.1 (chỉ dùng cho Lồng tiếng VieNeu-TTS & Whisper) ---
+
+async function callLocalServer(path, { method = "GET", jsonBody = null, binaryBody = null, expectBinary = false } = {}) {
+  const cfg = await getSettings();
+  const baseUrl = `http://127.0.0.1:${cfg.serverPort}`;
+
+  if (!cfg.serverToken) {
+    return {
+      ok: false,
+      status: 0,
+      error: "Chưa nhập Token máy chủ cục bộ trong tab 'Lồng tiếng & Trang khác' của popup.",
+    };
+  }
+
+  const headers = {
+    "X-SubVideo-Token": cfg.serverToken,
+    "X-SubVideo-Extension-Id": chrome.runtime.id,
+  };
+  let body;
+  if (jsonBody !== null) {
+    headers["Content-Type"] = "application/json";
+    body = JSON.stringify(jsonBody);
+  } else if (binaryBody !== null) {
+    headers["Content-Type"] = "audio/wav";
+    body = binaryBody;
+  }
+
+  let resp;
+  try {
+    resp = await fetch(`${baseUrl}${path}`, {
+      method,
+      mode: "cors",
+      headers,
+      body,
+    });
+  } catch (_err) {
+    return {
+      ok: false,
+      status: 0,
+      error: `Máy chủ cục bộ (127.0.0.1:${cfg.serverPort}) chưa chạy. Nhấp đúp run_server.bat để bật VieNeu-TTS / Whisper.`,
+    };
+  }
+
+  if (!resp.ok) {
+    let errMsg = `Máy chủ cục bộ báo lỗi HTTP ${resp.status}.`;
+    try {
+      const j = await resp.json();
+      if (j && j.error) errMsg = j.error;
+    } catch (_e) {}
+    return { ok: false, status: resp.status, error: errMsg };
+  }
+
+  if (expectBinary) {
+    const buf = await resp.arrayBuffer();
+    return {
+      ok: true,
+      status: resp.status,
+      wavBase64: arrayBufferToBase64(buf),
+      durationMs: Number(resp.headers.get("X-SubVideo-Duration-Ms")) || 0,
+      cached: resp.headers.get("X-SubVideo-Cached") === "1",
+      voice: resp.headers.get("X-SubVideo-Voice") || "",
+    };
+  }
+
+  try {
+    const data = await resp.json();
+    return { ok: true, status: resp.status, data };
+  } catch (_e) {
+    return { ok: false, status: 502, error: "Phản hồi từ máy chủ cục bộ không hợp lệ." };
+  }
+}
+
+// --- 3. Tiêm script cho trang web khác (Mốc 3.1) & Quản lý Whisper (Mốc 3.2) ---
+
+async function injectGenericIntoTab(tab) {
+  if (!tab || !tab.id || !tab.url) {
+    return { ok: false, error: "Không xác định được tab hiện tại." };
+  }
+  if (isBlockedDrmUrl(tab.url)) {
+    return {
+      ok: false,
+      error: "Không hỗ trợ Netflix và các trang có chống sao chép (DRM) hoặc trang hệ thống Chrome.",
+    };
+  }
+  if (isYouTubeUrl(tab.url)) {
+    return { ok: true, isYouTube: true };
+  }
+
+  try {
+    await chrome.scripting.insertCSS({
+      target: { tabId: tab.id },
+      files: ["src/styles.css"],
+    });
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      files: [
+        "src/subtitle_merger.js",
+        "src/audio_sync.js",
+        "src/overlay.js",
+        "src/generic_video.js",
+      ],
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: `Không gắn được vào trang này: ${err.message || err}` };
+  }
+}
+
+async function ensureOffscreenDocument() {
+  const path = "offscreen/offscreen.html";
+  if (typeof chrome.runtime.getContexts === "function") {
+    const existing = await chrome.runtime.getContexts({
+      contextTypes: ["OFFSCREEN_DOCUMENT"],
+      documentUrls: [chrome.runtime.getURL(path)],
+    });
+    if (existing.length > 0) return;
+  }
+  await chrome.offscreen.createDocument({
+    url: path,
+    reasons: ["USER_MEDIA"],
+    justification: "Thu âm thanh tab để nhận dạng giọng nói bằng Whisper cục bộ cho video không có phụ đề.",
+  });
+}
+
+async function stopWhisper() {
+  const prevTab = whisperTabId;
+  whisperTabId = null;
+  whisperContext = [];
+  asrBusy = false;
+
+  try {
+    await chrome.runtime.sendMessage({
+      target: "offscreen",
+      type: "SUBVIDEO_OFFSCREEN_STOP",
+    });
+  } catch (_e) {}
+
+  try {
+    await chrome.offscreen.closeDocument();
+  } catch (_e) {}
+
+  if (prevTab) {
+    try {
+      await chrome.tabs.sendMessage(prevTab, { type: "SUBVIDEO_WHISPER_STATE", active: false });
+    } catch (_e) {}
+  }
+  return { ok: true, active: false };
+}
+
+async function startWhisperForTab(tab) {
+  if (!tab || !tab.id || !tab.url) {
+    return { ok: false, error: "Không tìm thấy tab đang mở." };
+  }
+  if (isBlockedDrmUrl(tab.url)) {
+    return {
+      ok: false,
+      error: "Không hỗ trợ Whisper trên Netflix / trang chống sao chép (DRM) hoặc trang hệ thống.",
+    };
+  }
+
+  // Kiểm tra máy chủ cục bộ + faster-whisper trước khi thu âm
+  const health = await callLocalServer("/health");
+  if (!health.ok) return health;
+  const wh = (health.data && health.data.whisper) || {};
+  if (!wh.installed) {
+    return {
+      ok: false,
+      error: "Chưa cài faster-whisper trên máy chủ cục bộ. Chạy `pip install faster-whisper` trong .venv rồi khởi động lại máy chủ.",
+    };
+  }
+
+  // Đảm bảo overlay đã gắn trên trang (YouTube đã có sẵn; trang khác thì tiêm generic)
+  if (!isYouTubeUrl(tab.url)) {
+    const inj = await injectGenericIntoTab(tab);
+    if (!inj.ok) return inj;
+  }
+
+  await stopWhisper();
+
+  let streamId;
+  try {
+    streamId = await chrome.tabCapture.getMediaStreamId({ targetTabId: tab.id });
+  } catch (err) {
+    return { ok: false, error: `Không lấy được quyền thu âm tab: ${err.message || err}` };
+  }
+
+  await ensureOffscreenDocument();
+  const started = await chrome.runtime.sendMessage({
+    target: "offscreen",
+    type: "SUBVIDEO_OFFSCREEN_START",
+    streamId,
+    tabId: tab.id,
+  });
+
+  if (!started || !started.ok) {
+    await stopWhisper();
+    return { ok: false, error: (started && started.error) || "Không khởi chạy được thu âm tab." };
+  }
+
+  whisperTabId = tab.id;
+  whisperTitle = tab.title || "";
+  whisperContext = [];
+
+  try {
+    await chrome.tabs.sendMessage(tab.id, { type: "SUBVIDEO_WHISPER_STATE", active: true });
+  } catch (_e) {}
+
+  return { ok: true, active: true, tabId: tab.id };
+}
+
+async function handleAsrChunk(tabId, wavBase64) {
+  if (!whisperTabId || tabId !== whisperTabId || asrBusy) return;
+  asrBusy = true;
+  try {
+    const bytes = base64ToUint8Array(wavBase64);
+    const asrRes = await callLocalServer("/asr?language=auto", {
+      method: "POST",
+      binaryBody: bytes,
+    });
+    if (!asrRes.ok) {
+      await chrome.tabs.sendMessage(tabId, {
+        type: "SUBVIDEO_LIVE_CAPTION",
+        error: asrRes.error || "Whisper lỗi khi nhận dạng.",
+      });
+      return;
+    }
+
+    const text = String((asrRes.data && asrRes.data.text) || "").trim();
+    const lang = String((asrRes.data && asrRes.data.language) || "").toLowerCase();
+    if (!text) return;
+
+    // Nếu giọng nói đã là tiếng Việt thì hiển thị luôn, không dịch lại
+    if (lang === "vi" || lang.startsWith("vi-")) {
+      whisperContext.push(text);
+      if (whisperContext.length > 5) whisperContext = whisperContext.slice(-5);
+      await chrome.tabs.sendMessage(tabId, {
+        type: "SUBVIDEO_LIVE_CAPTION",
+        source: text,
+        vi: text,
+      });
+      return;
+    }
+
+    const trRes = await handleTranslate({
+      video_id: "__live__",
+      video_title: whisperTitle,
+      source_lang: lang || "en",
+      context: whisperContext,
+      items: [{ id: 1, key: `live_${Date.now()}`, start_ms: 0, end_ms: 4000, text }],
+    });
+
+    if (!trRes.ok) {
+      await chrome.tabs.sendMessage(tabId, {
+        type: "SUBVIDEO_LIVE_CAPTION",
+        error: trRes.error || "Lỗi dịch phụ đề Whisper.",
+      });
+      return;
+    }
+
+    const vi = (trRes.data && trRes.data.items && trRes.data.items[0] && trRes.data.items[0].vi) || text;
+    whisperContext.push(vi);
+    if (whisperContext.length > 5) whisperContext = whisperContext.slice(-5);
+
+    await chrome.tabs.sendMessage(tabId, {
+      type: "SUBVIDEO_LIVE_CAPTION",
+      source: text,
+      vi,
+    });
+  } catch (_e) {
+  } finally {
+    asrBusy = false;
+  }
+}
+
+chrome.tabs.onRemoved.addListener((closedTabId) => {
+  if (whisperTabId && closedTabId === whisperTabId) {
+    void stopWhisper();
+  }
+});
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-  if (!msg || typeof msg.type !== "string") return false;
+  if (!msg || typeof msg.type !== "string" || msg.target === "offscreen") return false;
 
   (async () => {
     switch (msg.type) {
@@ -530,6 +888,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           settings,
           providers: PROVIDERS,
           cachedVideos,
+          whisperActive: Boolean(whisperTabId),
+          whisperTabId,
           extensionId: chrome.runtime.id,
         });
         return;
@@ -537,24 +897,26 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_SAVE_SETTINGS": {
         const next = {};
-        if (typeof msg.provider === "string" && PROVIDERS[msg.provider]) {
-          next.provider = msg.provider;
-        }
-        if (typeof msg.apiKey === "string") {
-          next.apiKey = msg.apiKey.trim();
-        }
-        if (typeof msg.model === "string") {
-          next.model = msg.model.trim();
-        }
-        if (typeof msg.customBaseUrl === "string") {
-          next.customBaseUrl = msg.customBaseUrl.trim();
-        }
+        if (typeof msg.provider === "string" && PROVIDERS[msg.provider]) next.provider = msg.provider;
+        if (typeof msg.apiKey === "string") next.apiKey = msg.apiKey.trim();
+        if (typeof msg.model === "string") next.model = msg.model.trim();
+        if (typeof msg.customBaseUrl === "string") next.customBaseUrl = msg.customBaseUrl.trim();
         if (Array.isArray(msg.glossary)) {
           next.glossary = msg.glossary.map((s) => String(s).trim()).filter(Boolean);
         }
-        if (typeof msg.enabled === "boolean") {
-          next.enabled = msg.enabled;
+        if (typeof msg.enabled === "boolean") next.enabled = msg.enabled;
+        if (typeof msg.dubbingEnabled === "boolean") next.dubbingEnabled = msg.dubbingEnabled;
+        if (msg.dubVolume !== undefined) next.dubVolume = Number(msg.dubVolume);
+        if (msg.duckRatio !== undefined) next.duckRatio = Number(msg.duckRatio);
+        if (msg.baseSpeed !== undefined) next.baseSpeed = Number(msg.baseSpeed);
+        if (msg.offsetMs !== undefined) next.offsetMs = Number(msg.offsetMs);
+        if (msg.serverPort !== undefined) {
+          const p = parseInt(msg.serverPort, 10);
+          if (p >= 1024 && p <= 65535) next.serverPort = p;
         }
+        if (typeof msg.serverToken === "string") next.serverToken = msg.serverToken.trim();
+        if (typeof msg.vieneuVoice === "string") next.vieneuVoice = msg.vieneuVoice.trim();
+
         await chrome.storage.local.set(next);
         const settings = await getSettings();
         sendResponse({ ok: true, settings });
@@ -568,11 +930,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           userContent: '[{"id":1,"text":"Hello"}]',
           maxTokens: 64,
         });
-        if (!res.ok) {
-          sendResponse(res);
-          return;
-        }
-        sendResponse({ ok: true, model: res.model });
+        sendResponse(res.ok ? { ok: true, model: res.model } : res);
         return;
       }
 
@@ -601,9 +959,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           }
           const filtered = {};
           for (const [k, seg] of Object.entries(data.segments)) {
-            if (data.isNativeVi || !gHash || seg.glossaryHash === gHash) {
-              filtered[k] = seg;
-            }
+            if (data.isNativeVi || !gHash || seg.glossaryHash === gHash) filtered[k] = seg;
           }
           sendResponse({
             ok: true,
@@ -645,14 +1001,52 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "SUBVIDEO_TRANSLATE": {
-        const res = await handleTranslate(msg.payload || {});
-        sendResponse(res);
+        sendResponse(await handleTranslate(msg.payload || {}));
         return;
       }
 
       case "SUBVIDEO_CLEAR_CACHE": {
         await idbClearAll();
         sendResponse({ ok: true, cachedVideos: 0 });
+        return;
+      }
+
+      case "SUBVIDEO_LOCAL_HEALTH": {
+        sendResponse(await callLocalServer("/health", { method: "GET" }));
+        return;
+      }
+
+      case "SUBVIDEO_TTS": {
+        sendResponse(
+          await callLocalServer("/tts", {
+            method: "POST",
+            jsonBody: msg.payload || {},
+            expectBinary: true,
+          })
+        );
+        return;
+      }
+
+      case "SUBVIDEO_INJECT_GENERIC": {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        sendResponse(await injectGenericIntoTab(activeTab));
+        return;
+      }
+
+      case "SUBVIDEO_START_WHISPER": {
+        const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+        sendResponse(await startWhisperForTab(activeTab));
+        return;
+      }
+
+      case "SUBVIDEO_STOP_WHISPER": {
+        sendResponse(await stopWhisper());
+        return;
+      }
+
+      case "SUBVIDEO_ASR_CHUNK": {
+        void handleAsrChunk(msg.tabId, msg.wavBase64);
+        sendResponse({ ok: true });
         return;
       }
 

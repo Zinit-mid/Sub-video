@@ -2,9 +2,9 @@
 
 Dự án này chỉ sử dụng mã tự viết và các thư viện / mô hình đã được kiểm tra giấy phép trước khi tích hợp.
 
-## 1. Giọng đọc (TTS)
+## 1. Giọng đọc (TTS — Mốc 2)
 - **VieNeu-TTS (`pnnbao97/VieNeu-TTS`, gói PyPI `vieneu`)**
-  - Mô hình sử dụng: `pnnbao-ump/VieNeu-TTS-v3-Turbo` (và tùy chọn nhẹ hơn `pnnbao-ump/VieNeu-TTS-v3-Nano`)
+  - Mô hình sử dụng: `pnnbao-ump/VieNeu-TTS-v3-Turbo` (tùy chọn nhẹ hơn: `pnnbao-ump/VieNeu-TTS-v3-Nano`)
   - Giấy phép: **Apache License 2.0**
   - Giọng đọc dựng sẵn (preset voices): thuộc cùng **Apache License 2.0** theo xác nhận của tác giả trong Model Card (`pnnbao-ump/VieNeu-TTS-v3-Turbo`).
   - Thành phần lõi kèm theo:
@@ -16,11 +16,17 @@ Dự án này chỉ sử dụng mã tự viết và các thư viện / mô hình
     - `tokenizers`, `huggingface_hub`: **Apache License 2.0**
   - Lưu ý: Khi phân phối lại bất kỳ thành phần nào của VieNeu-TTS, cần giữ nguyên tệp `LICENSE` và `NOTICE` của dự án gốc `pnnbao97/VieNeu-TTS`.
 
-## 2. Máy chủ cục bộ (dự kiến cho bước tiếp theo)
+## 2. Nhận dạng giọng nói cho video không có phụ đề (Whisper — Mốc 3, tùy chọn)
+- **`faster-whisper` (`SYSTRAN/faster-whisper`)**: **MIT License**
+- **`ctranslate2`**: **MIT License**
+- **Trọng số mô hình Whisper (`Systran/faster-whisper-small`, chuyển đổi từ OpenAI Whisper)**: **MIT License**
+- **`silero-vad` (tích hợp lọc khoảng lặng trong `faster-whisper`)**: **MIT License**
+
+## 3. Máy chủ cục bộ (`server/`)
 - `fastapi`: **MIT**
 - `uvicorn`: **BSD-3-Clause**
 - `httpx`: **BSD-3-Clause**
 - `pydantic`: **MIT**
 
-## 3. API dịch (bên ngoài, do người dùng tự cấu hình)
-- Người dùng tự cung cấp API key của nhà cung cấp LLM tương thích chuẩn OpenAI (ví dụ: Google Gemini, OpenAI, Groq, DeepSeek, OpenRouter). Việc sử dụng tuân theo điều khoản dịch vụ của nhà cung cấp tương ứng.
+## 4. API dịch (bên ngoài, do người dùng tự cấu hình trong tiện ích)
+- Người dùng tự cung cấp API key của nhà cung cấp LLM (Google Gemini, Anthropic Claude, Groq, OpenAI, DeepSeek, OpenRouter...). Việc sử dụng tuân theo điều khoản dịch vụ của nhà cung cấp tương ứng.

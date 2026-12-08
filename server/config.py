@@ -54,6 +54,13 @@ class Settings:
     translate_base_url: str
     translate_api_key: str
     translate_model: str
+    vieneu_mode: str
+    vieneu_backend: str
+    vieneu_precision: str
+    vieneu_voice: str
+    vieneu_preload: bool
+    whisper_model: str
+    whisper_device: str
     cache_dir: Path
 
 
@@ -72,9 +79,8 @@ def load_settings() -> Settings:
         "TRANSLATE_BASE_URL",
         "https://generativelanguage.googleapis.com/v1beta/openai",
     ).strip()
-    model = os.environ.get("TRANSLATE_MODEL", "gemini-2.5-flash-lite").strip()
+    model = os.environ.get("TRANSLATE_MODEL", "gemini-3.1-flash-lite").strip()
 
-    # Nếu người dùng dán key Claude (sk-ant-) mà chưa đổi cấu hình mặc định của Gemini, tự chuyển sang Anthropic
     if api_key.startswith("sk-ant-"):
         if not base_url or "generativelanguage.googleapis.com" in base_url:
             base_url = "https://api.anthropic.com/v1"
@@ -89,5 +95,12 @@ def load_settings() -> Settings:
         translate_base_url=base_url,
         translate_api_key=api_key,
         translate_model=model,
+        vieneu_mode=os.environ.get("VIENEU_MODE", "v3turbo").strip() or "v3turbo",
+        vieneu_backend=os.environ.get("VIENEU_BACKEND", "auto").strip() or "auto",
+        vieneu_precision=os.environ.get("VIENEU_PRECISION", "fp32").strip() or "fp32",
+        vieneu_voice=os.environ.get("VIENEU_VOICE", "Hải Đăng").strip(),
+        vieneu_preload=os.environ.get("VIENEU_PRELOAD", "1").strip() not in ("0", "false", "False"),
+        whisper_model=os.environ.get("WHISPER_MODEL", "small").strip() or "small",
+        whisper_device=os.environ.get("WHISPER_DEVICE", "auto").strip() or "auto",
         cache_dir=CACHE_DIR,
     )

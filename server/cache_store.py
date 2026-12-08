@@ -1,4 +1,4 @@
-"""Lưu và đọc cache bản dịch theo từng videoId trên ổ cứng."""
+"""Lưu và đọc cache bản dịch và âm thanh WAV theo từng videoId trên ổ cứng."""
 
 from __future__ import annotations
 
@@ -7,16 +7,29 @@ import json
 import os
 import re
 import time
+import wave
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{6,32}$")
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
+_SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def glossary_fingerprint(glossary: list[str]) -> str:
     normalized = sorted({term.strip().lower() for term in glossary if term.strip()})
     raw = "|".join(normalized).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()[:12]
+
+
+def wav_duration_ms(wav_bytes: bytes) -> int:
+    try:
+        with wave.open(BytesIO(wav_bytes), "rb") as wf:
+            frames = wf.getnframes()
+            rate = wf.getframerate() or 48000
+            return int(round((frames / float(rate)) * 1000.0))
+    except Exception:
+        return 0
 
 
 class CacheStore:
@@ -31,6 +44,11 @@ class CacheStore:
 
     def _translations_path(self, video_id: str) -> Path:
         return self._video_dir(video_id) / "translations.json"
+
+    def _audio_path(self, video_id: str, seg_key: str, voice: str, text: str) -> Path:
+        safe_key = _SAFE_KEY_RE.sub("_", seg_key)[:48] or "seg"
+        sig = hashlib.sha256(f"{voice}|{text}".encode("utf-8")).hexdigest()[:12]
+        return self._video_dir(video_id) / "audio" / f"{safe_key}_{sig}.wav"
 
     def load_video(self, video_id: str) -> dict[str, Any]:
         path = self._translations_path(video_id)
@@ -80,3 +98,22 @@ class CacheStore:
         tmp = target.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8")
         os.replace(tmp, target)
+
+    def load_audio(self, video_id: str, seg_key: str, voice: str, text: str) -> tuple[bytes, int] | None:
+        path = self._audio_path(video_id, seg_key, voice, text)
+        if not path.exists():
+            return None
+        try:
+            raw = path.read_bytes()
+            if len(raw) < 44:
+                return None
+            return raw, wav_duration_ms(raw)
+        except Exception:
+            return None
+
+    def save_audio(self, video_id: str, seg_key: str, voice: str, text: str, wav_bytes: bytes) -> None:
+        path = self._audio_path(video_id, seg_key, voice, text)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".wav.tmp")
+        tmp.write_bytes(wav_bytes)
+        os.replace(tmp, path)

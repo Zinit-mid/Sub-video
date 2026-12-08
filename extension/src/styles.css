@@ -1,4 +1,4 @@
-/* CSS tối giản với tiền tố sv- để không xung đột giao diện YouTube */
+/* CSS tối giản với tiền tố sv- để không xung đột giao diện YouTube hay trang web khác */
 
 .html5-video-player.sv-hide-native-cc .ytp-caption-window-container {
   opacity: 0 !important;
@@ -11,13 +11,17 @@
   bottom: 64px;
   transform: translateX(-50%);
   max-width: 82%;
-  z-index: 60;
+  z-index: 2147483640;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
   pointer-events: none;
   transition: bottom 0.15s ease;
+}
+
+.sv-overlay-generic {
+  bottom: 54px;
 }
 
 .html5-video-player.ytp-autohide .sv-overlay {
@@ -49,18 +53,18 @@
   line-height: 1.35;
   padding: 4px 10px;
   border-radius: 999px;
-  max-width: 520px;
+  max-width: 560px;
   text-align: center;
 }
 
 .sv-status-info {
-  background: rgba(15, 23, 42, 0.86);
+  background: rgba(15, 23, 42, 0.88);
   color: #e2e8f0;
   border: 1px solid rgba(148, 163, 184, 0.35);
 }
 
 .sv-status-error {
-  background: rgba(127, 29, 29, 0.92);
+  background: rgba(127, 29, 29, 0.94);
   color: #fee2e2;
   border: 1px solid rgba(248, 113, 113, 0.55);
 }
@@ -74,38 +78,101 @@
   align-items: center;
   justify-content: center;
   width: auto !important;
-  padding: 0 6px !important;
+  padding: 0 3px !important;
   vertical-align: top;
+}
+
+.sv-float-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 2147483641;
+  display: flex;
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(12, 16, 22, 0.72);
+  pointer-events: auto;
+}
+
+.sv-float-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  cursor: pointer;
 }
 
 .sv-btn-pill {
   display: inline-block;
   font-family: "Segoe UI", Roboto, Arial, sans-serif;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
   line-height: 1;
-  padding: 4px 7px;
+  padding: 4px 6px;
   border-radius: 4px;
   border: 1.5px solid rgba(255, 255, 255, 0.65);
-  color: rgba(255, 255, 255, 0.85);
+  color: rgba(255, 255, 255, 0.88);
   background: transparent;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-.sv-toggle-btn.sv-active .sv-btn-pill {
+.sv-toggle-btn.sv-active .sv-btn-pill,
+.sv-float-btn.sv-active .sv-btn-pill {
   background: #14b8a6;
   border-color: #14b8a6;
   color: #042f2e;
 }
 
-.sv-toggle-btn.sv-loading .sv-btn-pill {
+.sv-toggle-btn.sv-loading .sv-btn-pill,
+.sv-float-btn.sv-loading .sv-btn-pill {
   background: #eab308;
   border-color: #eab308;
   color: #1f1600;
 }
 
-.sv-toggle-btn.sv-error .sv-btn-pill {
+.sv-toggle-btn.sv-error .sv-btn-pill,
+.sv-float-btn.sv-error .sv-btn-pill {
   background: #ef4444;
   border-color: #ef4444;
   color: #ffffff;
+}
+
+.sv-tune-panel {
+  pointer-events: auto;
+  width: 260px;
+  background: rgba(15, 23, 42, 0.95);
+  color: #f1f5f9;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.sv-tune-title {
+  font-weight: 700;
+  font-size: 13px;
+  margin-bottom: 8px;
+  color: #5eead4;
+}
+
+.sv-tune-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  row-gap: 3px;
+  margin-bottom: 8px;
+  color: #cbd5e1;
+}
+
+.sv-tune-row strong {
+  color: #f8fafc;
+  font-weight: 600;
+}
+
+.sv-tune-row input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #14b8a6;
+  cursor: pointer;
 }
