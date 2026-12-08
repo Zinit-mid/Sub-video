@@ -16,7 +16,7 @@
     <button type="button" class="tab-btn" data-tab="tabDub">Lồng tiếng &amp; Trang khác</button>
   </nav>
 
-  <!-- TAB 1: DỊCH PHỤ ĐỀ (ĐỘC LẬP 100% TRONG CHROME) -->
+  <!-- TAB 1: DỊCH PHỤ ĐỀ (ĐỘC LẬP 100% TRONG CHROME, HỖ TRỢ NHIỀU API DỰ PHÒNG) -->
   <div id="tabSub" class="tab-panel active">
     <section class="card">
       <div class="row-between">
@@ -24,45 +24,33 @@
         <span id="apiStatus" class="badge">Chưa kiểm tra</span>
       </div>
       <p id="statusDetail" class="hint hidden"></p>
-      <p class="subnote">Chạy độc lập trong Chrome — không cần bật máy chủ khi chỉ xem phụ đề.</p>
+      <p class="subnote">Nhập nhiều API/model theo thứ tự ưu tiên — khi 1 API quá tải (429/503), tiện ích tự chuyển sang API tiếp theo.</p>
     </section>
 
     <form id="settingsForm" class="card">
+      <div class="row-between section-head">
+        <strong>Danh sách API (ưu tiên từ trên xuống)</strong>
+        <button type="button" id="addProfileBtn" class="btn-link">+ Thêm API</button>
+      </div>
+
+      <div id="profilesList" class="profiles-list"></div>
+
       <label class="field">
-        <span>Nhà cung cấp API</span>
-        <select id="provider">
-          <option value="gemini">Google Gemini (có gói miễn phí)</option>
-          <option value="claude">Anthropic Claude</option>
-          <option value="groq">Groq</option>
-          <option value="openai">OpenAI</option>
-          <option value="deepseek">DeepSeek</option>
-          <option value="openrouter">OpenRouter</option>
-          <option value="custom">Tùy chỉnh (OpenAI-compatible)</option>
+        <span>Chế độ dịch trước</span>
+        <select id="prefetchMode">
+          <option value="1m">1 phút (tiết kiệm, mặc định)</option>
+          <option value="5m">5 phút (tua mượt hơn)</option>
+          <option value="full">Cả video (dịch chạy nền đến hết phim)</option>
         </select>
       </label>
 
       <label class="field">
-        <span>API Key (tự nhận diện Claude / Gemini / Groq)</span>
-        <input type="password" id="apiKey" placeholder="Dán API key tại đây" autocomplete="off" />
-      </label>
-
-      <label class="field">
-        <span>Model</span>
-        <input type="text" id="model" placeholder="vd: claude-haiku-4-5-20251001" autocomplete="off" />
-      </label>
-
-      <label class="field hidden" id="customUrlWrap">
-        <span>Base URL (OpenAI-compatible)</span>
-        <input type="url" id="customBaseUrl" placeholder="https://.../v1" autocomplete="off" />
-      </label>
-
-      <label class="field">
         <span>Tên riêng &amp; thuật ngữ giữ nguyên (mỗi dòng 1 từ)</span>
-        <textarea id="glossary" rows="3" placeholder="Chrome&#10;Manifest V3&#10;Python&#10;VRAM"></textarea>
+        <textarea id="glossary" rows="2" placeholder="Chrome, Manifest V3, Python, VRAM"></textarea>
       </label>
 
       <div class="actions">
-        <button type="submit" class="btn-primary" id="saveBtn">Lưu &amp; Kiểm tra</button>
+        <button type="submit" class="btn-primary" id="saveBtn">Lưu &amp; Kiểm tra tất cả</button>
         <span id="saveMsg" class="save-msg"></span>
       </div>
     </form>

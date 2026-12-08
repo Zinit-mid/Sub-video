@@ -10,15 +10,14 @@
   const MAIN_SOURCE = "subvideo-main";
   const CMD_SOURCE = "subvideo-content";
 
-  const PREFETCH_AHEAD_MS = 55000;
   const PREFETCH_BEHIND_MS = 2000;
-  const BATCH_SIZE = 12;
 
   let settings = {
     provider: "gemini",
     apiKey: "",
     model: "",
     glossary: [],
+    prefetchMode: "1m",
     enabled: false,
     dubbingEnabled: false,
     dubVolume: 1.0,
@@ -41,6 +40,7 @@
   let runToken = 0;
   let prefetchRunning = false;
   let retryAfterTs = 0;
+  let consecutiveErrors = 0;
   let lastPrefetchCheck = 0;
   let trackFallbackTimer = null;
   let lastRenderedKey = "";
@@ -54,7 +54,7 @@
     return str || "Lỗi kết nối tiện ích.";
   }
 
-  function sendRuntimeMessage(msg, timeoutMs = 32000) {
+  function sendRuntimeMessage(msg, timeoutMs = 60000) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (val) => {
@@ -64,7 +64,7 @@
         resolve(val);
       };
       const timer = setTimeout(() => {
-        done({ ok: false, error: "Hết thời gian chờ phản hồi dịch (>32 giây). Đang tự thử lại..." });
+        done({ ok: false, error: "Hết thời gian chờ phản hồi dịch (>60 giây). Đang tự thử lại..." });
       }, timeoutMs);
 
       try {
@@ -553,23 +553,69 @@
     }
   }
 
+  function getPrefetchProfile() {
+    if (settings.prefetchMode === "full") {
+      return { aheadMs: 60000, batchSize: 20, fullScan: true, paceMs: 1100 };
+    }
+    if (settings.prefetchMode === "5m") {
+      return { aheadMs: 300000, batchSize: 18, fullScan: false, paceMs: 700 };
+    }
+    return { aheadMs: 60000, batchSize: 15, fullScan: false, paceMs: 300 };
+  }
+
   function getNextBatchToTranslate() {
-    if (!videoEl || sentences.length === 0) return [];
+    if (!videoEl || sentences.length === 0) return { items: [], isBackground: false };
+    const profile = getPrefetchProfile();
     const nowMs = Math.round(videoEl.currentTime * 1000);
     const windowStart = Math.max(0, nowMs - PREFETCH_BEHIND_MS);
-    const windowEnd = nowMs + PREFETCH_AHEAD_MS;
+    const windowEnd = nowMs + profile.aheadMs;
 
-    const batch = [];
+    // 1. Luôn ưu tiên dịch các câu trong cửa sổ gần chỗ đang xem trước
+    const urgent = [];
     for (let i = 0; i < sentences.length; i += 1) {
       const s = sentences[i];
       if (s.endMs < windowStart) continue;
       if (s.startMs > windowEnd) break;
       if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
-        batch.push({ index: i, sentence: s });
-        if (batch.length >= BATCH_SIZE) break;
+        urgent.push({ index: i, sentence: s });
+        if (urgent.length >= profile.batchSize) break;
       }
     }
-    return batch;
+    if (urgent.length > 0) {
+      const isImmediate = urgent.some((b) => b.sentence.startMs <= nowMs + 10000);
+      return { items: urgent, isBackground: !isImmediate };
+    }
+
+    // 2. Nếu bật chế độ "Cả video (chạy nền)", dịch cuốn chiếu từ vị trí hiện tại tới hết phim, rồi quay lại phần đầu
+    if (profile.fullScan) {
+      const forward = [];
+      for (let i = 0; i < sentences.length; i += 1) {
+        const s = sentences[i];
+        if (s.startMs <= windowEnd) continue;
+        if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
+          forward.push({ index: i, sentence: s });
+          if (forward.length >= profile.batchSize) break;
+        }
+      }
+      if (forward.length > 0) {
+        return { items: forward, isBackground: true };
+      }
+
+      const earlier = [];
+      for (let i = 0; i < sentences.length; i += 1) {
+        const s = sentences[i];
+        if (s.endMs >= windowStart) break;
+        if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
+          earlier.push({ index: i, sentence: s });
+          if (earlier.length >= profile.batchSize) break;
+        }
+      }
+      if (earlier.length > 0) {
+        return { items: earlier, isBackground: true };
+      }
+    }
+
+    return { items: [], isBackground: false };
   }
 
   function getContextBeforeIndex(firstIndex) {
@@ -581,6 +627,10 @@
     return ctx.slice(-4);
   }
 
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   async function runPrefetchLoop(token) {
     if (prefetchRunning || isNativeVi || !settings.enabled) return;
     if (Date.now() < retryAfterTs) return;
@@ -588,7 +638,9 @@
 
     try {
       while (token === runToken && settings.enabled && !isNativeVi) {
-        const batch = getNextBatchToTranslate();
+        const profile = getPrefetchProfile();
+        const picked = getNextBatchToTranslate();
+        const batch = picked.items;
         if (batch.length === 0) {
           window.SubVideoOverlay.clearStatus();
           break;
@@ -603,6 +655,9 @@
         );
         if (needNow) {
           window.SubVideoOverlay.setStatus("Đang dịch phụ đề...");
+        } else if (profile.fullScan && picked.isBackground) {
+          const pct = Math.min(99, Math.round((translations.size / Math.max(1, sentences.length)) * 100));
+          window.SubVideoOverlay.setStatus(`Đang dịch nền cả video (${pct}%)...`);
         }
 
         const context = getContextBeforeIndex(batch[0].index);
@@ -629,13 +684,32 @@
         if (token !== runToken || !settings.enabled) break;
 
         if (!resp.ok) {
-          const isRateLimit = resp.status === 429 || String(resp.error || "").includes("429");
-          retryAfterTs = Date.now() + (isRateLimit ? 10000 : 5000);
-          window.SubVideoOverlay.setEnabledState(true, "error");
-          window.SubVideoOverlay.setStatus(resp.error || "Lỗi khi dịch phụ đề.", { isError: true });
+          consecutiveErrors += 1;
+          const isRateOrOverload =
+            resp.status === 429 ||
+            resp.status === 503 ||
+            resp.status === 529 ||
+            String(resp.error || "").includes("429") ||
+            String(resp.error || "").includes("503");
+          retryAfterTs = Date.now() + (isRateOrOverload ? 12000 : 6000);
+
+          // Nếu đang dịch nền cho đoạn tương lai (chỗ đang xem đã có phụ đề) và chỉ lỗi tạm thời, không hiện thanh đỏ làm phiền
+          const showLoudError = needNow || !isRateOrOverload || consecutiveErrors >= 3;
+          if (showLoudError) {
+            window.SubVideoOverlay.setEnabledState(true, "error");
+            window.SubVideoOverlay.setStatus(
+              isRateOrOverload
+                ? `${resp.error} (đang tự thử lại sau ít giây...)`
+                : resp.error || "Lỗi khi dịch phụ đề.",
+              { isError: true }
+            );
+          } else {
+            window.SubVideoOverlay.clearStatus();
+          }
           break;
         }
 
+        consecutiveErrors = 0;
         retryAfterTs = 0;
         const items = (resp.data && resp.data.items) || [];
         for (const item of items) {
@@ -645,11 +719,19 @@
         }
 
         window.SubVideoOverlay.setEnabledState(true, "ready");
-        window.SubVideoOverlay.clearStatus();
+        if (profile.fullScan && translations.size >= sentences.length) {
+          window.SubVideoOverlay.setStatus("Đã dịch xong toàn bộ video!", { autoHideMs: 3000 });
+        } else {
+          window.SubVideoOverlay.clearStatus();
+        }
         renderCurrentSubtitle();
         if (settings.dubbingEnabled) {
           audioSync.prefetchWindow(sentences, translations);
           audioSync.tick(sentences, translations);
+        }
+
+        if (picked.isBackground && profile.paceMs > 0) {
+          await sleepMs(profile.paceMs);
         }
       }
     } finally {
@@ -822,6 +904,9 @@
     let glossaryChanged = false;
     let apiChanged = false;
 
+    if (changes.apiProfiles) {
+      apiChanged = true;
+    }
     if (changes.provider) {
       settings.provider = String(changes.provider.newValue || "gemini");
       apiChanged = true;
@@ -835,9 +920,17 @@
       apiChanged = true;
     }
     if (changes.customBaseUrl) apiChanged = true;
+    if (apiChanged) {
+      retryAfterTs = 0;
+      consecutiveErrors = 0;
+    }
     if (changes.glossary) {
       settings.glossary = Array.isArray(changes.glossary.newValue) ? changes.glossary.newValue : [];
       glossaryChanged = true;
+    }
+    if (changes.prefetchMode) {
+      settings.prefetchMode = String(changes.prefetchMode.newValue || "1m");
+      apiChanged = true;
     }
     if (changes.vieneuVoice) {
       settings.vieneuVoice = String(changes.vieneuVoice.newValue || "");

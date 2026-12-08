@@ -72,7 +72,9 @@ const DEFAULT_SETTINGS = {
   apiKey: "",
   model: "gemini-3.1-flash-lite",
   customBaseUrl: "",
+  apiProfiles: [],
   glossary: [],
+  prefetchMode: "1m",
   enabled: false,
   dubbingEnabled: false,
   dubVolume: 1.0,
@@ -94,6 +96,8 @@ let whisperTabId = null;
 let whisperTitle = "";
 let whisperContext = [];
 let asrBusy = false;
+// Lưu thời điểm tạm nghỉ (cooldown) theo từng profile khi gặp 429/503 quá tải
+const profileCooldownUntil = new Map();
 
 function isBlockedDrmUrl(rawUrl) {
   try {
@@ -215,19 +219,76 @@ async function idbStats() {
   }
 }
 
+function normalizeProfile(raw, idx = 0) {
+  const apiKey = typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "";
+  let provider = PROVIDERS[raw?.provider] ? raw.provider : "gemini";
+  let preset = PROVIDERS[provider];
+  let model =
+    typeof raw?.model === "string" && raw.model.trim() ? raw.model.trim() : preset.defaultModel;
+  const customBaseUrl = typeof raw?.customBaseUrl === "string" ? raw.customBaseUrl.trim() : "";
+
+  // Tự bảo vệ nếu dán key Claude mà đang để mặc định Gemini
+  if (apiKey.startsWith("sk-ant-") && provider === "gemini") {
+    provider = "claude";
+    preset = PROVIDERS.claude;
+    if (!model || model.startsWith("gemini-")) model = preset.defaultModel;
+  }
+
+  return {
+    id: typeof raw?.id === "string" && raw.id.trim() ? raw.id.trim() : `p_${idx + 1}`,
+    provider,
+    apiKey,
+    model,
+    customBaseUrl,
+  };
+}
+
 async function getSettings() {
   const stored = await chrome.storage.local.get(Object.keys(DEFAULT_SETTINGS));
   const provider = PROVIDERS[stored.provider] ? stored.provider : DEFAULT_SETTINGS.provider;
   const preset = PROVIDERS[provider];
+  const legacyApiKey = typeof stored.apiKey === "string" ? stored.apiKey.trim() : "";
+  const legacyModel =
+    typeof stored.model === "string" && stored.model.trim()
+      ? stored.model.trim()
+      : preset.defaultModel;
+  const legacyCustomUrl = typeof stored.customBaseUrl === "string" ? stored.customBaseUrl.trim() : "";
+
+  let apiProfiles = [];
+  if (Array.isArray(stored.apiProfiles) && stored.apiProfiles.length > 0) {
+    apiProfiles = stored.apiProfiles.map((p, idx) => normalizeProfile(p, idx));
+  } else if (legacyApiKey) {
+    apiProfiles = [
+      normalizeProfile(
+        {
+          id: "p_1",
+          provider,
+          apiKey: legacyApiKey,
+          model: legacyModel,
+          customBaseUrl: legacyCustomUrl,
+        },
+        0
+      ),
+    ];
+  } else {
+    apiProfiles = [
+      normalizeProfile(
+        { id: "p_1", provider: "gemini", apiKey: "", model: PROVIDERS.gemini.defaultModel },
+        0
+      ),
+    ];
+  }
+
+  const primary = apiProfiles.find((p) => p.apiKey) || apiProfiles[0];
+
   return {
-    provider,
-    apiKey: typeof stored.apiKey === "string" ? stored.apiKey.trim() : "",
-    model:
-      typeof stored.model === "string" && stored.model.trim()
-        ? stored.model.trim()
-        : preset.defaultModel,
-    customBaseUrl: typeof stored.customBaseUrl === "string" ? stored.customBaseUrl.trim() : "",
+    provider: primary.provider,
+    apiKey: primary.apiKey,
+    model: primary.model,
+    customBaseUrl: primary.customBaseUrl,
+    apiProfiles,
     glossary: Array.isArray(stored.glossary) ? stored.glossary : [],
+    prefetchMode: ["1m", "5m", "full"].includes(stored.prefetchMode) ? stored.prefetchMode : "1m",
     enabled: Boolean(stored.enabled),
     dubbingEnabled: Boolean(stored.dubbingEnabled),
     dubVolume: stored.dubVolume !== undefined ? Number(stored.dubVolume) : DEFAULT_SETTINGS.dubVolume,
@@ -240,22 +301,18 @@ async function getSettings() {
   };
 }
 
-function resolveProviderConfig(cfg) {
-  let provider = cfg.provider;
-  let preset = PROVIDERS[provider] || PROVIDERS.gemini;
-  let baseUrl = provider === "custom" ? cfg.customBaseUrl : preset.baseUrl;
-  let model = cfg.model || preset.defaultModel;
-  let protocol = preset.protocol;
-
-  if (cfg.apiKey.startsWith("sk-ant-") && provider === "gemini") {
-    provider = "claude";
-    preset = PROVIDERS.claude;
-    baseUrl = preset.baseUrl;
-    if (!model || model.startsWith("gemini-")) model = preset.defaultModel;
-    protocol = "anthropic";
-  }
-
-  return { provider, baseUrl, model, protocol };
+function resolveProfileConfig(profile) {
+  const norm = normalizeProfile(profile);
+  const preset = PROVIDERS[norm.provider] || PROVIDERS.gemini;
+  const baseUrl = norm.provider === "custom" ? norm.customBaseUrl : preset.baseUrl;
+  return {
+    id: norm.id,
+    provider: norm.provider,
+    apiKey: norm.apiKey,
+    baseUrl,
+    model: norm.model || preset.defaultModel,
+    protocol: preset.protocol,
+  };
 }
 
 function extractJsonArray(rawText) {
@@ -300,23 +357,15 @@ function base64ToUint8Array(b64) {
 
 // --- 1. Gọi LLM API dịch trực tiếp từ Chrome ---
 
-async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) {
-  if (!cfg.apiKey) {
-    return {
-      ok: false,
-      status: 0,
-      error: "Chưa nhập API key dịch trong popup tiện ích SubVideo Việt.",
-    };
-  }
+const GEMINI_FALLBACK_MODELS = [
+  "gemini-2.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-3-flash-preview",
+];
 
-  const resolved = resolveProviderConfig(cfg);
-  if (!resolved.baseUrl) {
-    return { ok: false, status: 0, error: "Chưa nhập Base URL cho nhà cung cấp tùy chỉnh." };
-  }
-  if (!resolved.model) {
-    return { ok: false, status: 0, error: "Chưa nhập tên model dịch." };
-  }
-
+async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTokens, modelOverride }) {
+  const activeModel = modelOverride || resolved.model;
   const cleanBase = resolved.baseUrl.replace(/\/+$/, "");
   let url;
   let headers;
@@ -326,12 +375,12 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     url = cleanBase.endsWith("/messages") ? cleanBase : `${cleanBase}/messages`;
     headers = {
       "Content-Type": "application/json",
-      "x-api-key": cfg.apiKey,
+      "x-api-key": apiKey,
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true",
     };
     body = {
-      model: resolved.model,
+      model: activeModel,
       max_tokens: maxTokens,
       system: systemPrompt,
       messages: [{ role: "user", content: userContent }],
@@ -340,10 +389,10 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     url = cleanBase.endsWith("/chat/completions") ? cleanBase : `${cleanBase}/chat/completions`;
     headers = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${cfg.apiKey}`,
+      Authorization: `Bearer ${apiKey}`,
     };
     body = {
-      model: resolved.model,
+      model: activeModel,
       temperature: 0.2,
       max_tokens: maxTokens,
       messages: [
@@ -353,98 +402,185 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     };
   }
 
+  let resp;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 28000);
+  try {
+    resp = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    clearTimeout(timer);
+    const isTimeout = err && err.name === "AbortError";
+    return {
+      ok: false,
+      retryable: isTimeout,
+      status: isTimeout ? 504 : 0,
+      error: isTimeout
+        ? "API dịch phản hồi quá lâu (>28 giây)."
+        : "Không kết nối được tới API dịch. Kiểm tra kết nối Internet.",
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (resp.status === 401 || resp.status === 403) {
+    return {
+      ok: false,
+      retryable: false,
+      status: resp.status,
+      error: `API key ${PROVIDERS[resolved.provider]?.label || ""} không hợp lệ hoặc không có quyền dùng model "${activeModel}".`,
+    };
+  }
+  if (resp.status === 404) {
+    return {
+      ok: false,
+      retryable: false,
+      status: 404,
+      error: `Model "${activeModel}" không tồn tại. Hãy đổi tên model trong popup.`,
+    };
+  }
+  if (resp.status === 429) {
+    return {
+      ok: false,
+      retryable: true,
+      status: 429,
+      error: "API dịch đang chạm giới hạn tốc độ (HTTP 429).",
+    };
+  }
+  if (resp.status === 503 || resp.status === 529 || resp.status >= 500) {
+    return {
+      ok: false,
+      retryable: true,
+      overloaded: resp.status === 503 || resp.status === 529,
+      status: resp.status,
+      error: `Máy chủ ${PROVIDERS[resolved.provider]?.label || "API dịch"} đang quá tải (HTTP ${resp.status}).`,
+    };
+  }
+
+  const rawText = await resp.text();
+  if (!resp.ok) {
+    let shortErr = rawText.replace(/\s+/g, " ").slice(0, 220);
+    try {
+      const errJson = JSON.parse(rawText);
+      const msg =
+        (errJson.error && errJson.error.message) ||
+        (Array.isArray(errJson) && errJson[0]?.error?.message);
+      if (msg) shortErr = msg;
+    } catch (_e) {}
+    return { ok: false, retryable: false, status: resp.status, error: `API dịch từ chối (HTTP ${resp.status}): ${shortErr}` };
+  }
+
+  try {
+    const data = JSON.parse(rawText);
+    let content = "";
+    if (resolved.protocol === "anthropic") {
+      const blocks = Array.isArray(data.content) ? data.content : [];
+      content = blocks.filter((b) => b && b.type === "text").map((b) => b.text || "").join("");
+    } else {
+      content = data?.choices?.[0]?.message?.content || "";
+    }
+    return { ok: true, content, model: activeModel, usage: data.usage || {} };
+  } catch (_err) {
+    return { ok: false, retryable: false, status: 502, error: "Không đọc được JSON từ API dịch." };
+  }
+}
+
+async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) {
+  const activeProfiles = (cfg.apiProfiles || [])
+    .map((p) => resolveProfileConfig(p))
+    .filter((p) => p.apiKey && p.baseUrl && p.model);
+
+  if (activeProfiles.length === 0) {
+    return {
+      ok: false,
+      status: 0,
+      error: "Chưa nhập API key dịch trong popup tiện ích SubVideo Việt.",
+    };
+  }
+
+  const now = Date.now();
+  // Ưu tiên các API đang khỏe (hết cooldown) theo đúng thứ tự người dùng đặt; API đang cooldown xếp xuống cuối làm phương án chót
+  const readyList = activeProfiles.filter((p) => (profileCooldownUntil.get(p.id) || 0) <= now);
+  const coolingList = activeProfiles.filter((p) => (profileCooldownUntil.get(p.id) || 0) > now);
+  const ordered = [...readyList, ...coolingList];
+  const hasMultiple = ordered.length > 1;
+
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let resp;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-    try {
-      resp = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        signal: controller.signal,
+
+  for (const profile of ordered) {
+    // Nếu có API dự phòng khác, chỉ thử nhanh 1 lần rồi chuyển ngay sang API khác khi bị 429/503; nếu chỉ có 1 API thì thử tối đa 3 lần
+    const maxAttempts = hasMultiple ? 1 : 3;
+    const backoffMs = [1500, 3500];
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const res = await callLlmOnce(profile, profile.apiKey, {
+        systemPrompt,
+        userContent,
+        maxTokens,
       });
-    } catch (err) {
-      clearTimeout(timer);
-      const isTimeout = err && err.name === "AbortError";
-      lastError = {
-        ok: false,
-        status: isTimeout ? 504 : 0,
-        error: isTimeout
-          ? "API dịch phản hồi quá lâu (>25 giây). Đang tự thử lại..."
-          : "Không kết nối được tới API dịch. Kiểm tra kết nối Internet.",
-      };
-      if (attempt === 0 && isTimeout) continue;
-      return lastError;
-    } finally {
-      clearTimeout(timer);
-    }
-
-    if (resp.status === 401 || resp.status === 403) {
-      return {
-        ok: false,
-        status: resp.status,
-        error: `API key ${PROVIDERS[resolved.provider]?.label || ""} không hợp lệ hoặc không có quyền dùng model "${resolved.model}".`,
-      };
-    }
-    if (resp.status === 404) {
-      return {
-        ok: false,
-        status: 404,
-        error: `Model "${resolved.model}" không tồn tại. Hãy đổi tên model trong popup.`,
-      };
-    }
-    if (resp.status === 429) {
-      lastError = {
-        ok: false,
-        status: 429,
-        error: "API dịch đang chạm giới hạn tốc độ (HTTP 429). Vui lòng đợi ít giây.",
-      };
-      if (attempt === 0) {
-        await sleep(2200);
-        continue;
+      if (res.ok) {
+        profileCooldownUntil.delete(profile.id);
+        return { ...res, provider: profile.provider, profileId: profile.id };
       }
-      return lastError;
-    }
-    if (resp.status >= 500) {
-      lastError = { ok: false, status: resp.status, error: `API dịch tạm lỗi (HTTP ${resp.status}).` };
-      if (attempt === 0) {
-        await sleep(1200);
-        continue;
-      }
-      return lastError;
-    }
 
-    const rawText = await resp.text();
-    if (!resp.ok) {
-      let shortErr = rawText.replace(/\s+/g, " ").slice(0, 220);
-      try {
-        const errJson = JSON.parse(rawText);
-        const msg =
-          (errJson.error && errJson.error.message) ||
-          (Array.isArray(errJson) && errJson[0]?.error?.message);
-        if (msg) shortErr = msg;
-      } catch (_e) {}
-      return { ok: false, status: resp.status, error: `API dịch từ chối (HTTP ${resp.status}): ${shortErr}` };
-    }
+      lastError = res;
 
-    try {
-      const data = JSON.parse(rawText);
-      let content = "";
-      if (resolved.protocol === "anthropic") {
-        const blocks = Array.isArray(data.content) ? data.content : [];
-        content = blocks.filter((b) => b && b.type === "text").map((b) => b.text || "").join("");
+      // Nếu là lỗi quá tải / giới hạn tốc độ / timeout -> đặt cooldown 45s và tự chuyển sang API kế tiếp
+      if (res.retryable) {
+        if (hasMultiple) {
+          profileCooldownUntil.set(profile.id, Date.now() + 45000);
+          break;
+        }
+        // Chỉ có 1 API và là Gemini bị 503 -> thử chuyển sang model Gemini khác đang rảnh
+        if (profile.provider === "gemini" && res.overloaded && attempt >= 1) {
+          for (const altModel of GEMINI_FALLBACK_MODELS) {
+            if (altModel === profile.model) continue;
+            const altRes = await callLlmOnce(profile, profile.apiKey, {
+              systemPrompt,
+              userContent,
+              maxTokens,
+              modelOverride: altModel,
+            });
+            if (altRes.ok) return { ...altRes, provider: profile.provider, profileId: profile.id };
+          }
+        }
+        if (attempt < maxAttempts - 1) {
+          await sleep(backoffMs[attempt]);
+        }
       } else {
-        content = data?.choices?.[0]?.message?.content || "";
+        // Lỗi 401/403/404 của riêng profile này -> tạm nghỉ 120s và thử sang API dự phòng khác nếu có
+        if (hasMultiple) {
+          profileCooldownUntil.set(profile.id, Date.now() + 120000);
+          break;
+        }
+        return res;
       }
-      return { ok: true, content, model: resolved.model, usage: data.usage || {} };
-    } catch (_err) {
-      return { ok: false, status: 502, error: "Không đọc được JSON từ API dịch." };
     }
   }
 
-  return lastError || { ok: false, status: 502, error: "Lỗi gọi API dịch." };
+  // Nếu tất cả API đều quá tải và trong đó có Gemini bị 503, thử thêm 1 vòng model dự phòng của Gemini
+  for (const profile of ordered) {
+    if (profile.provider !== "gemini") continue;
+    for (const altModel of GEMINI_FALLBACK_MODELS) {
+      if (altModel === profile.model) continue;
+      const altRes = await callLlmOnce(profile, profile.apiKey, {
+        systemPrompt,
+        userContent,
+        maxTokens,
+        modelOverride: altModel,
+      });
+      if (altRes.ok) {
+        profileCooldownUntil.delete(profile.id);
+        return { ...altRes, provider: profile.provider, profileId: profile.id };
+      }
+    }
+  }
+
+  return lastError || { ok: false, status: 503, error: "Tất cả API dịch đều đang quá tải." };
 }
 
 async function computeGlossaryHash(glossary) {
@@ -897,12 +1033,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_SAVE_SETTINGS": {
         const next = {};
+        if (Array.isArray(msg.apiProfiles)) {
+          const cleaned = msg.apiProfiles
+            .map((p, idx) => normalizeProfile(p, idx))
+            .filter((p, idx) => p.apiKey || idx === 0);
+          next.apiProfiles = cleaned;
+          profileCooldownUntil.clear();
+          const primary = cleaned.find((p) => p.apiKey) || cleaned[0];
+          if (primary) {
+            next.provider = primary.provider;
+            next.apiKey = primary.apiKey;
+            next.model = primary.model;
+            next.customBaseUrl = primary.customBaseUrl;
+          }
+        }
         if (typeof msg.provider === "string" && PROVIDERS[msg.provider]) next.provider = msg.provider;
         if (typeof msg.apiKey === "string") next.apiKey = msg.apiKey.trim();
         if (typeof msg.model === "string") next.model = msg.model.trim();
         if (typeof msg.customBaseUrl === "string") next.customBaseUrl = msg.customBaseUrl.trim();
         if (Array.isArray(msg.glossary)) {
           next.glossary = msg.glossary.map((s) => String(s).trim()).filter(Boolean);
+        }
+        if (typeof msg.prefetchMode === "string" && ["1m", "5m", "full"].includes(msg.prefetchMode)) {
+          next.prefetchMode = msg.prefetchMode;
         }
         if (typeof msg.enabled === "boolean") next.enabled = msg.enabled;
         if (typeof msg.dubbingEnabled === "boolean") next.dubbingEnabled = msg.dubbingEnabled;
@@ -925,26 +1078,68 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_TEST_API": {
         const cfg = await getSettings();
-        const res = await callLlmRaw(cfg, {
-          systemPrompt: 'Trả lời duy nhất JSON: [{"id":1,"vi":"OK"}]',
-          userContent: '[{"id":1,"text":"Hello"}]',
-          maxTokens: 64,
+        const active = (cfg.apiProfiles || [])
+          .map((p) => resolveProfileConfig(p))
+          .filter((p) => p.apiKey);
+
+        if (active.length === 0) {
+          sendResponse({
+            ok: false,
+            error: "Chưa nhập API key nào.",
+            results: [],
+          });
+          return;
+        }
+
+        const results = await Promise.all(
+          active.map(async (prof) => {
+            if (!prof.baseUrl || !prof.model) {
+              return { id: prof.id, provider: prof.provider, model: prof.model, ok: false, error: "Thiếu Base URL hoặc tên model." };
+            }
+            const r = await callLlmOnce(prof, prof.apiKey, {
+              systemPrompt: 'Trả lời duy nhất JSON: [{"id":1,"vi":"OK"}]',
+              userContent: '[{"id":1,"text":"Hello"}]',
+              maxTokens: 64,
+            });
+            return {
+              id: prof.id,
+              provider: prof.provider,
+              model: r.model || prof.model,
+              ok: Boolean(r.ok),
+              error: r.ok ? "" : r.error || "Lỗi kết nối",
+            };
+          })
+        );
+
+        const okList = results.filter((r) => r.ok);
+        sendResponse({
+          ok: okList.length > 0,
+          okCount: okList.length,
+          totalCount: results.length,
+          model: okList[0] ? okList[0].model : "",
+          error: okList.length > 0 ? "" : results[0]?.error || "Không kết nối được API nào.",
+          results,
         });
-        sendResponse(res.ok ? { ok: true, model: res.model } : res);
         return;
       }
 
       case "SUBVIDEO_CHECK_READY": {
         const cfg = await getSettings();
-        if (!cfg.apiKey) {
+        const active = (cfg.apiProfiles || []).filter((p) => p.apiKey);
+        if (active.length === 0) {
           sendResponse({
             ok: false,
             error: "Chưa nhập API key dịch trong popup SubVideo Việt (bấm icon tiện ích trên Chrome).",
           });
           return;
         }
-        const resolved = resolveProviderConfig(cfg);
-        sendResponse({ ok: true, provider: resolved.provider, model: resolved.model });
+        const first = resolveProfileConfig(active[0]);
+        sendResponse({
+          ok: true,
+          provider: first.provider,
+          model: first.model,
+          profileCount: active.length,
+        });
         return;
       }
 

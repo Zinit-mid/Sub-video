@@ -62,7 +62,7 @@
   let lastRenderedKey = "";
   let whisperActive = false;
 
-  function sendRuntimeMessage(msg, timeoutMs = 32000) {
+  function sendRuntimeMessage(msg, timeoutMs = 60000) {
     return new Promise((resolve) => {
       let settled = false;
       const done = (val) => {
@@ -72,7 +72,7 @@
         resolve(val);
       };
       const timer = setTimeout(() => {
-        done({ ok: false, error: "Hết thời gian chờ phản hồi dịch (>32 giây)." });
+        done({ ok: false, error: "Hết thời gian chờ phản hồi dịch (>60 giây)." });
       }, timeoutMs);
       try {
         chrome.runtime.sendMessage(msg, (resp) => {
