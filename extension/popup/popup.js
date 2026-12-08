@@ -1,16 +1,18 @@
-const extIdInput = document.getElementById("extId");
-const copyExtIdBtn = document.getElementById("copyExtId");
-const portInput = document.getElementById("serverPort");
-const tokenInput = document.getElementById("authToken");
+const providerSelect = document.getElementById("provider");
+const apiKeyInput = document.getElementById("apiKey");
+const modelInput = document.getElementById("model");
+const customUrlWrap = document.getElementById("customUrlWrap");
+const customBaseUrlInput = document.getElementById("customBaseUrl");
 const glossaryInput = document.getElementById("glossary");
 const form = document.getElementById("settingsForm");
+const saveBtn = document.getElementById("saveBtn");
 const saveMsg = document.getElementById("saveMsg");
-const checkBtn = document.getElementById("checkBtn");
-
-const stServer = document.getElementById("stServer");
-const stTranslate = document.getElementById("stTranslate");
-const stVieneu = document.getElementById("stVieneu");
+const apiStatus = document.getElementById("apiStatus");
 const statusDetail = document.getElementById("statusDetail");
+const cacheInfo = document.getElementById("cacheInfo");
+const clearCacheBtn = document.getElementById("clearCacheBtn");
+
+let providersMap = {};
 
 function sendMsg(msg) {
   return new Promise((resolve) => {
@@ -24,9 +26,9 @@ function sendMsg(msg) {
   });
 }
 
-function setBadge(el, text, cls) {
-  el.textContent = text;
-  el.className = `badge ${cls || ""}`.trim();
+function setBadge(text, cls) {
+  apiStatus.textContent = text;
+  apiStatus.className = `badge ${cls || ""}`.trim();
 }
 
 function showDetail(text) {
@@ -39,88 +41,110 @@ function showDetail(text) {
   }
 }
 
-async function refreshHealth() {
-  setBadge(stServer, "Đang kiểm tra...", "");
-  setBadge(stTranslate, "...", "");
-  setBadge(stVieneu, "...", "");
+function toggleCustomUrl() {
+  customUrlWrap.classList.toggle("hidden", providerSelect.value !== "custom");
+}
+
+function applyProviderDefault(providerKey) {
+  providerSelect.value = providerKey;
+  const preset = providersMap[providerKey];
+  if (preset && preset.defaultModel) {
+    modelInput.value = preset.defaultModel;
+  }
+  toggleCustomUrl();
+}
+
+// Tự nhận diện nhà cung cấp ngay khi người dùng dán API key
+apiKeyInput.addEventListener("input", () => {
+  const key = apiKeyInput.value.trim();
+  if (key.startsWith("sk-ant-")) {
+    applyProviderDefault("claude");
+  } else if (key.startsWith("AIza")) {
+    applyProviderDefault("gemini");
+  } else if (key.startsWith("gsk_")) {
+    applyProviderDefault("groq");
+  } else if (key.startsWith("sk-or-")) {
+    applyProviderDefault("openrouter");
+  }
+});
+
+providerSelect.addEventListener("change", () => {
+  const preset = providersMap[providerSelect.value];
+  if (preset) {
+    modelInput.value = preset.defaultModel || "";
+  }
+  toggleCustomUrl();
+});
+
+async function testApiConnection() {
+  setBadge("Đang kiểm tra...", "warn");
   showDetail("");
-
-  const res = await sendMsg({ type: "SUBVIDEO_HEALTH" });
-  if (!res.ok) {
-    setBadge(stServer, "Chưa kết nối", "err");
-    setBadge(stTranslate, "Không rõ", "warn");
-    setBadge(stVieneu, "Không rõ", "warn");
-    showDetail(res.error || "Không kết nối được máy chủ cục bộ.");
-    return;
-  }
-
-  const d = res.data || {};
-  setBadge(stServer, `Đang chạy (:${d.port || portInput.value})`, "ok");
-
-  const tr = d.translation_api || {};
-  if (tr.ready) {
-    setBadge(stTranslate, tr.model || "Sẵn sàng", "ok");
+  const res = await sendMsg({ type: "SUBVIDEO_TEST_API" });
+  if (res.ok) {
+    setBadge(`Sẵn sàng (${res.model || modelInput.value})`, "ok");
+    showDetail("");
   } else {
-    setBadge(stTranslate, "Chưa cấu hình", "err");
-    showDetail(tr.error || "Thiếu TRANSLATE_API_KEY trong server/.env.");
-  }
-
-  const vn = d.vieneu || {};
-  if (vn.installed) {
-    setBadge(stVieneu, "Đã cài (Mốc 2)", "ok");
-  } else {
-    setBadge(stVieneu, "Chưa cài", "warn");
+    setBadge("Chưa sẵn sàng", "err");
+    showDetail(res.error || "Không kết nối được API dịch.");
   }
 }
 
 async function loadInitial() {
   const res = await sendMsg({ type: "SUBVIDEO_GET_SETTINGS" });
   if (res.ok && res.settings) {
-    extIdInput.value = res.extensionId || chrome.runtime.id;
-    portInput.value = res.settings.serverPort || 18765;
-    tokenInput.value = res.settings.authToken || "";
+    providersMap = res.providers || {};
+    providerSelect.value = res.settings.provider || "gemini";
+    apiKeyInput.value = res.settings.apiKey || "";
+    modelInput.value = res.settings.model || "";
+    customBaseUrlInput.value = res.settings.customBaseUrl || "";
     glossaryInput.value = (res.settings.glossary || []).join("\n");
+    cacheInfo.textContent = `Đã lưu cache: ${res.cachedVideos || 0} video`;
+    toggleCustomUrl();
+
+    if (res.settings.apiKey) {
+      setBadge(`Đã cấu hình (${res.settings.model})`, "ok");
+    } else {
+      setBadge("Chưa nhập API key", "warn");
+    }
   }
-  await refreshHealth();
 }
-
-copyExtIdBtn.addEventListener("click", async () => {
-  if (!extIdInput.value) return;
-  try {
-    await navigator.clipboard.writeText(extIdInput.value);
-    copyExtIdBtn.textContent = "Đã chép";
-    setTimeout(() => {
-      copyExtIdBtn.textContent = "Chép";
-    }, 1500);
-  } catch (_e) {}
-});
-
-checkBtn.addEventListener("click", () => {
-  void refreshHealth();
-});
 
 form.addEventListener("submit", async (e) => {
   e.preventDefault();
+  saveBtn.disabled = true;
+  saveMsg.textContent = "";
+
   const glossary = glossaryInput.value
     .split(/[\n,]/)
     .map((s) => s.trim())
     .filter(Boolean);
 
-  const res = await sendMsg({
+  const saved = await sendMsg({
     type: "SUBVIDEO_SAVE_SETTINGS",
-    serverPort: parseInt(portInput.value, 10) || 18765,
-    authToken: tokenInput.value.trim(),
+    provider: providerSelect.value,
+    apiKey: apiKeyInput.value.trim(),
+    model: modelInput.value.trim(),
+    customBaseUrl: customBaseUrlInput.value.trim(),
     glossary,
   });
 
-  if (res.ok) {
+  if (saved.ok) {
     saveMsg.textContent = "Đã lưu!";
+    await testApiConnection();
     setTimeout(() => {
       saveMsg.textContent = "";
-    }, 2000);
-    await refreshHealth();
+    }, 2500);
   } else {
     saveMsg.textContent = "Lỗi khi lưu";
+  }
+
+  saveBtn.disabled = false;
+});
+
+clearCacheBtn.addEventListener("click", async () => {
+  const res = await sendMsg({ type: "SUBVIDEO_CLEAR_CACHE" });
+  if (res.ok) {
+    cacheInfo.textContent = "Đã lưu cache: 0 video";
   }
 });
 

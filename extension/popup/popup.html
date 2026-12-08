@@ -8,51 +8,64 @@
 <body>
   <header class="header">
     <h1>SubVideo Việt</h1>
-    <span class="tag">Mốc 1: Phụ đề</span>
+    <span class="tag">Phụ đề độc lập</span>
   </header>
 
-  <section class="card" id="statusCard">
+  <section class="card">
     <div class="row-between">
-      <strong>Trạng thái kết nối</strong>
-      <button type="button" id="checkBtn" class="btn-link">Kiểm tra</button>
+      <strong>Trạng thái API dịch</strong>
+      <span id="apiStatus" class="badge">Chưa kiểm tra</span>
     </div>
-    <ul class="status-list">
-      <li><span>Máy chủ (127.0.0.1)</span><span id="stServer" class="badge">...</span></li>
-      <li><span>API dịch</span><span id="stTranslate" class="badge">...</span></li>
-      <li><span>VieNeu-TTS</span><span id="stVieneu" class="badge">...</span></li>
-    </ul>
     <p id="statusDetail" class="hint hidden"></p>
+    <p class="subnote">Chạy 100% trong Chrome — không cần bật máy chủ khi chỉ xem phụ đề.</p>
   </section>
 
   <form id="settingsForm" class="card">
     <label class="field">
-      <span>Extension ID (dán vào <code>ALLOWED_EXTENSION_ID</code> trong <code>server/.env</code>)</span>
-      <div class="inline-row">
-        <input type="text" id="extId" readonly />
-        <button type="button" id="copyExtId" class="btn-secondary">Chép</button>
-      </div>
+      <span>Nhà cung cấp API</span>
+      <select id="provider">
+        <option value="gemini">Google Gemini (có gói miễn phí)</option>
+        <option value="claude">Anthropic Claude</option>
+        <option value="groq">Groq</option>
+        <option value="openai">OpenAI</option>
+        <option value="deepseek">DeepSeek</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="custom">Tùy chỉnh (OpenAI-compatible)</option>
+      </select>
     </label>
 
     <label class="field">
-      <span>Cổng máy chủ cục bộ</span>
-      <input type="number" id="serverPort" min="1024" max="65535" value="18765" required />
+      <span>API Key (tự nhận diện Claude / Gemini / Groq khi dán)</span>
+      <input type="password" id="apiKey" placeholder="Dán API key của bạn tại đây" autocomplete="off" />
     </label>
 
     <label class="field">
-      <span>Token bảo mật (<code>X-SubVideo-Token</code> từ terminal máy chủ)</span>
-      <input type="password" id="authToken" placeholder="Dán token tại đây" autocomplete="off" />
+      <span>Model</span>
+      <input type="text" id="model" placeholder="vd: claude-haiku-4-5-20251001" autocomplete="off" />
+    </label>
+
+    <label class="field hidden" id="customUrlWrap">
+      <span>Base URL (OpenAI-compatible)</span>
+      <input type="url" id="customBaseUrl" placeholder="https://.../v1" autocomplete="off" />
     </label>
 
     <label class="field">
       <span>Tên riêng &amp; thuật ngữ giữ nguyên (mỗi dòng 1 từ)</span>
-      <textarea id="glossary" rows="4" placeholder="Chrome&#10;Manifest V3&#10;Python&#10;VRAM"></textarea>
+      <textarea id="glossary" rows="3" placeholder="Chrome&#10;Manifest V3&#10;Python&#10;VRAM"></textarea>
     </label>
 
     <div class="actions">
-      <button type="submit" class="btn-primary">Lưu cài đặt</button>
+      <button type="submit" class="btn-primary" id="saveBtn">Lưu &amp; Kiểm tra</button>
       <span id="saveMsg" class="save-msg"></span>
     </div>
   </form>
+
+  <section class="card footer-card">
+    <div class="row-between">
+      <span id="cacheInfo" class="muted">Đã lưu cache: 0 video</span>
+      <button type="button" id="clearCacheBtn" class="btn-link">Xóa cache</button>
+    </div>
+  </section>
 
   <script src="popup.js"></script>
 </body>

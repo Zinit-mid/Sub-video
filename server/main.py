@@ -218,12 +218,53 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     return app
 
 
+def _ensure_env_interactive() -> None:
+    """Tự tạo server/.env nếu chưa có và hỏi dán API key 1 lần ngay trên terminal."""
+    from .config import ENV_FILE, SERVER_DIR
+
+    if not ENV_FILE.exists():
+        example = SERVER_DIR / ".env.example"
+        if example.exists():
+            ENV_FILE.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+
+    if not ENV_FILE.exists():
+        return
+
+    text = ENV_FILE.read_text(encoding="utf-8")
+    has_key = False
+    for line in text.splitlines():
+        s = line.strip()
+        if s.startswith("TRANSLATE_API_KEY=") and len(s.split("=", 1)[1].strip()) > 0:
+            has_key = True
+            break
+
+    if not has_key and sys.stdin and sys.stdin.isatty():
+        print("Chưa có TRANSLATE_API_KEY trong server/.env (mặc định dùng Google Gemini).")
+        try:
+            key = input("Dán API key dịch vào đây rồi nhấn Enter (hoặc nhấn Enter để bỏ qua): ").strip()
+        except EOFError:
+            key = ""
+        if key:
+            lines = text.splitlines()
+            replaced = False
+            for idx, line in enumerate(lines):
+                if line.strip().startswith("TRANSLATE_API_KEY="):
+                    lines[idx] = f"TRANSLATE_API_KEY={key}"
+                    replaced = True
+                    break
+            if not replaced:
+                lines.append(f"TRANSLATE_API_KEY={key}")
+            ENV_FILE.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            print("Đã lưu API key vào server/.env.\n")
+
+
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if hasattr(sys.stderr, "reconfigure"):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
 
+    _ensure_env_interactive()
     cfg = load_settings()
     print("============================================================")
     print("  SubVideo Local Server (chỉ mở trên 127.0.0.1)")

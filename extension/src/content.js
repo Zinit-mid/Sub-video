@@ -13,8 +13,9 @@
   const BATCH_SIZE = 6;
 
   let settings = {
-    serverPort: 18765,
-    authToken: "",
+    provider: "gemini",
+    apiKey: "",
+    model: "",
     glossary: [],
     enabled: false,
   };
@@ -149,18 +150,11 @@
   }
 
   async function checkServerHealth() {
-    const res = await sendRuntimeMessage({ type: "SUBVIDEO_HEALTH" });
+    const res = await sendRuntimeMessage({ type: "SUBVIDEO_CHECK_READY" });
     if (!res.ok) {
-      return { ok: false, error: res.error || "Máy chủ cục bộ chưa sẵn sàng." };
+      return { ok: false, error: res.error || "Chưa cấu hình API dịch." };
     }
-    const api = res.data && res.data.translation_api;
-    if (api && !api.ready) {
-      return {
-        ok: false,
-        error: api.error || "Chưa cấu hình API dịch trong server/.env.",
-      };
-    }
-    return { ok: true, data: res.data };
+    return { ok: true, data: res };
   }
 
   async function startForCurrentVideo() {
@@ -279,21 +273,19 @@
       for (const s of sentences) {
         translations.set(s.key, s.text);
       }
-      // Lưu cache bản Việt gốc lên server (nếu server đang chạy, không bắt buộc)
-      if (settings.authToken) {
-        void sendRuntimeMessage({
-          type: "SUBVIDEO_SAVE_NATIVE",
-          videoId: currentVideoId,
-          sourceLang: payload.lang || "vi",
-          items: sentences.map((s) => ({
-            id: s.id,
-            key: s.key,
-            start_ms: s.startMs,
-            end_ms: s.endMs,
-            vi: s.text,
-          })),
-        });
-      }
+      // Lưu cache bản Việt gốc vào IndexedDB trình duyệt
+      void sendRuntimeMessage({
+        type: "SUBVIDEO_SAVE_NATIVE",
+        videoId: currentVideoId,
+        sourceLang: payload.lang || "vi",
+        items: sentences.map((s) => ({
+          id: s.id,
+          key: s.key,
+          start_ms: s.startMs,
+          end_ms: s.endMs,
+          vi: s.text,
+        })),
+      });
       window.SubVideoOverlay.setEnabledState(true, "ready");
       window.SubVideoOverlay.setStatus("Đang dùng phụ đề tiếng Việt có sẵn (không dịch lại).", {
         autoHideMs: 3000,
@@ -566,12 +558,26 @@
     }
   });
 
-  // Cập nhật ngay nếu người dùng sửa cài đặt (token / glossary) trong popup
+  // Cập nhật ngay nếu người dùng sửa cài đặt (API key / model / glossary) trong popup
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     let glossaryChanged = false;
-    if (changes.serverPort) settings.serverPort = Number(changes.serverPort.newValue) || 18765;
-    if (changes.authToken) settings.authToken = String(changes.authToken.newValue || "").trim();
+    let apiChanged = false;
+    if (changes.provider) {
+      settings.provider = String(changes.provider.newValue || "gemini");
+      apiChanged = true;
+    }
+    if (changes.apiKey) {
+      settings.apiKey = String(changes.apiKey.newValue || "").trim();
+      apiChanged = true;
+    }
+    if (changes.model) {
+      settings.model = String(changes.model.newValue || "").trim();
+      apiChanged = true;
+    }
+    if (changes.customBaseUrl) {
+      apiChanged = true;
+    }
     if (changes.glossary) {
       settings.glossary = Array.isArray(changes.glossary.newValue) ? changes.glossary.newValue : [];
       glossaryChanged = true;
@@ -581,7 +587,7 @@
       window.SubVideoOverlay.setEnabledState(settings.enabled, settings.enabled ? "loading" : "idle");
     }
 
-    if (settings.enabled && (glossaryChanged || changes.authToken || changes.serverPort)) {
+    if (settings.enabled && (glossaryChanged || apiChanged)) {
       if (glossaryChanged && !isNativeVi) {
         translations.clear();
         inFlightKeys.clear();

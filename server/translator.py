@@ -1,4 +1,4 @@
-"""Gọi LLM API tương thích chuẩn OpenAI để dịch gọn phụ đề theo ngữ cảnh và glossary."""
+"""Gọi LLM API (hỗ trợ cả Anthropic Claude và chuẩn OpenAI) để dịch gọn phụ đề theo ngữ cảnh và glossary."""
 
 from __future__ import annotations
 
@@ -29,7 +29,6 @@ def _extract_json_array(raw: str) -> list[dict[str, Any]]:
     try:
         parsed = json.loads(text)
     except json.JSONDecodeError:
-        # Thử tách đoạn mảng [...] nếu model thêm câu dẫn ngắn bên ngoài
         bracket = re.search(r"\[[\s\S]*\]", text)
         if not bracket:
             raise
@@ -53,6 +52,60 @@ class TranslatorClient:
     def is_configured(self) -> bool:
         return bool(self._settings.translate_api_key and self._settings.translate_base_url)
 
+    def _is_anthropic(self) -> bool:
+        return (
+            "anthropic.com" in self._settings.translate_base_url.lower()
+            or self._settings.translate_api_key.startswith("sk-ant-")
+        )
+
+    def _build_request(
+        self, system_prompt: str, user_content: str
+    ) -> tuple[str, dict[str, str], dict[str, Any]]:
+        base = self._settings.translate_base_url.rstrip("/")
+
+        if self._is_anthropic():
+            url = base if base.endswith("/messages") else f"{base}/messages"
+            headers = {
+                "Content-Type": "application/json",
+                "x-api-key": self._settings.translate_api_key,
+                "anthropic-version": "2023-06-01",
+            }
+            body = {
+                "model": self._settings.translate_model,
+                "max_tokens": 2048,
+                "system": system_prompt,
+                "messages": [
+                    {"role": "user", "content": user_content},
+                ],
+            }
+            return url, headers, body
+
+        url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self._settings.translate_api_key}",
+        }
+        body = {
+            "model": self._settings.translate_model,
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_content},
+            ],
+        }
+        return url, headers, body
+
+    def _extract_content(self, data: dict[str, Any]) -> str:
+        if self._is_anthropic():
+            blocks = data.get("content") or []
+            parts = [
+                str(b.get("text", ""))
+                for b in blocks
+                if isinstance(b, dict) and b.get("type") == "text"
+            ]
+            return "".join(parts)
+        return str(data["choices"][0]["message"]["content"])
+
     async def translate_batch(
         self,
         *,
@@ -68,14 +121,9 @@ class TranslatorClient:
                 status_code=503,
             )
 
-        url = self._settings.translate_base_url.rstrip("/")
-        if not url.endswith("/chat/completions"):
-            url = f"{url}/chat/completions"
-
         prompt_items = []
         for item in items:
             dur_sec = max(1.0, (int(item["end_ms"]) - int(item["start_ms"])) / 1000.0)
-            # Ngân sách ~4.8 âm tiết/giây để đọc kịp và không vượt quá tốc độ tăng tốc 1.3x
             max_syllables = max(5, round(dur_sec * 4.8))
             prompt_items.append(
                 {
@@ -104,20 +152,8 @@ class TranslatorClient:
             "previous_vietnamese_context": [c.strip() for c in previous_context[-5:] if c.strip()],
             "items": prompt_items,
         }
-
-        body = {
-            "model": self._settings.translate_model,
-            "temperature": 0.2,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False)},
-            ],
-        }
-
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {self._settings.translate_api_key}",
-        }
+        user_content = json.dumps(user_payload, ensure_ascii=False)
+        url, headers, body = self._build_request(system_prompt, user_content)
 
         last_error: TranslationError | None = None
         for attempt in range(2):
@@ -159,7 +195,7 @@ class TranslatorClient:
                     continue
                 raise last_error
             if resp.status_code >= 400:
-                detail = resp.text[:200].replace("\n", " ")
+                detail = resp.text[:220].replace("\n", " ")
                 raise TranslationError(
                     f"API dịch từ chối yêu cầu (HTTP {resp.status_code}): {detail}",
                     status_code=502,
@@ -167,7 +203,7 @@ class TranslatorClient:
 
             try:
                 data = resp.json()
-                content = data["choices"][0]["message"]["content"]
+                content = self._extract_content(data)
                 parsed = _extract_json_array(content)
             except Exception as exc:
                 last_error = TranslationError(

@@ -67,19 +67,27 @@ def load_settings() -> Settings:
     except ValueError:
         port = 18765
 
+    api_key = os.environ.get("TRANSLATE_API_KEY", "").strip()
+    base_url = os.environ.get(
+        "TRANSLATE_BASE_URL",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ).strip()
+    model = os.environ.get("TRANSLATE_MODEL", "gemini-2.5-flash-lite").strip()
+
+    # Nếu người dùng dán key Claude (sk-ant-) mà chưa đổi cấu hình mặc định của Gemini, tự chuyển sang Anthropic
+    if api_key.startswith("sk-ant-"):
+        if not base_url or "generativelanguage.googleapis.com" in base_url:
+            base_url = "https://api.anthropic.com/v1"
+        if not model or model.startswith("gemini-"):
+            model = "claude-haiku-4-5-20251001"
+
     return Settings(
         host=LOCAL_HOST,
         port=port,
         auth_token=_load_or_create_token(),
         allowed_extension_id=os.environ.get("ALLOWED_EXTENSION_ID", "").strip(),
-        translate_base_url=os.environ.get(
-            "TRANSLATE_BASE_URL",
-            "https://generativelanguage.googleapis.com/v1beta/openai",
-        ).strip(),
-        translate_api_key=os.environ.get("TRANSLATE_API_KEY", "").strip(),
-        translate_model=os.environ.get(
-            "TRANSLATE_MODEL",
-            "gemini-2.5-flash-lite",
-        ).strip(),
+        translate_base_url=base_url,
+        translate_api_key=api_key,
+        translate_model=model,
         cache_dir=CACHE_DIR,
     )
