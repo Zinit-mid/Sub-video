@@ -1,0 +1,91 @@
+{
+  "video_title": "How Chrome Extensions Work Under the Hood (Manifest V3 Explained)",
+  "glossary": ["Chrome", "Manifest V3", "Service Worker", "VRAM", "Python", "VieNeu-TTS"],
+  "duration_sec": 60,
+  "sentences": [
+    {
+      "id": 1,
+      "start_ms": 0,
+      "end_ms": 4800,
+      "en": "Welcome back everyone. Today we are looking at how Chrome extensions actually work under the hood.",
+      "vi_fallback": "Chào mừng mọi người quay lại. Hôm nay ta sẽ xem tiện ích Chrome thực sự hoạt động bên trong ra sao."
+    },
+    {
+      "id": 2,
+      "start_ms": 4900,
+      "end_ms": 9700,
+      "en": "In Manifest V3, background pages were replaced by a lightweight Service Worker that wakes up only when needed.",
+      "vi_fallback": "Trong Manifest V3, trang chạy nền được thay bằng Service Worker gọn nhẹ, chỉ thức dậy khi cần."
+    },
+    {
+      "id": 3,
+      "start_ms": 9800,
+      "end_ms": 14600,
+      "en": "This saves a lot of memory, but it also means you cannot keep long-running state inside global variables.",
+      "vi_fallback": "Cách này tiết kiệm nhiều bộ nhớ, nhưng đồng nghĩa bạn không thể giữ trạng thái lâu dài trong biến toàn cục."
+    },
+    {
+      "id": 4,
+      "start_ms": 14800,
+      "end_ms": 19900,
+      "en": "When you open a video on YouTube, a content script attaches to the page and watches for subtitle tracks.",
+      "vi_fallback": "Khi bạn mở video trên YouTube, content script sẽ bám vào trang và theo dõi các luồng phụ đề."
+    },
+    {
+      "id": 5,
+      "start_ms": 20100,
+      "end_ms": 25200,
+      "en": "Auto-generated captions are usually split into tiny fragments of two or three words without punctuation.",
+      "vi_fallback": "Phụ đề tự động thường bị cắt thành các mảnh nhỏ hai đến ba từ và không có dấu câu."
+    },
+    {
+      "id": 6,
+      "start_ms": 25400,
+      "end_ms": 30400,
+      "en": "If you translate each fragment separately, the result sounds broken and loses the speaker's original intent.",
+      "vi_fallback": "Nếu dịch rời từng mảnh, bản dịch sẽ bị cụt lủn và làm mất ý gốc của người nói."
+    },
+    {
+      "id": 7,
+      "start_ms": 30600,
+      "end_ms": 35500,
+      "en": "So first, we merge nearby fragments into complete sentences based on pauses and sentence boundaries.",
+      "vi_fallback": "Vì vậy trước tiên, ta ghép các mảnh gần nhau thành câu trọn ý dựa theo khoảng lặng và ranh giới câu."
+    },
+    {
+      "id": 8,
+      "start_ms": 35700,
+      "end_ms": 40800,
+      "en": "Next, we send a small batch to a translation API along with the video title and a few previous lines.",
+      "vi_fallback": "Tiếp theo, ta gửi một lô nhỏ tới API dịch kèm theo tiêu đề video và vài câu trước đó."
+    },
+    {
+      "id": 9,
+      "start_ms": 41000,
+      "end_ms": 45900,
+      "en": "Passing recent context keeps pronouns and technical terms consistent across the entire video.",
+      "vi_fallback": "Truyền ngữ cảnh gần giúp cách xưng hô và thuật ngữ kỹ thuật nhất quán xuyên suốt cả video."
+    },
+    {
+      "id": 10,
+      "start_ms": 46100,
+      "end_ms": 51000,
+      "en": "Finally, our local Python server feeds each translated line into VieNeu-TTS to generate natural Vietnamese speech.",
+      "vi_fallback": "Cuối cùng, máy chủ Python cục bộ đưa từng câu dịch vào VieNeu-TTS để tạo giọng tiếng Việt tự nhiên."
+    },
+    {
+      "id": 11,
+      "start_ms": 51200,
+      "end_ms": 55600,
+      "en": "Because we do not run a heavy local language model, VRAM usage stays very low even on modest laptops.",
+      "vi_fallback": "Vì không chạy mô hình ngôn ngữ lớn cục bộ, mức dùng VRAM rất thấp ngay cả trên laptop cấu hình vừa."
+    },
+    {
+      "id": 12,
+      "start_ms": 55800,
+      "end_ms": 60000,
+      "en": "In the next part, we will measure exact latency and tune audio speed so the dubbing stays tightly in sync.",
+      "vi_fallback": "Ở phần tiếp theo, ta sẽ đo độ trễ thực tế và chỉnh tốc độ đọc để lồng tiếng khớp sát với hình."
+    }
+  ]
+}

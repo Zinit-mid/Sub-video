@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Local secrets & runtime cache
+.env
+server/data/
+benchmark/out/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
