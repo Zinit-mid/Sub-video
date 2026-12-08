@@ -40,7 +40,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         if cfg.vieneu_preload and tts_engine.is_installed():
             tts_engine.start_background_load()
-        yield
+
+        async def _idle_watcher():
+            while True:
+                await asyncio.sleep(60)
+                if cfg.idle_unload_seconds > 0:
+                    await asyncio.to_thread(tts_engine.unload_if_idle, cfg.idle_unload_seconds)
+                    await asyncio.to_thread(asr_engine.unload_if_idle, cfg.idle_unload_seconds)
+
+        watcher_task = asyncio.create_task(_idle_watcher())
+        try:
+            yield
+        finally:
+            watcher_task.cancel()
+            try:
+                await watcher_task
+            except asyncio.CancelledError:
+                pass
 
     app = FastAPI(title="SubVideo Local Server", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.add_middleware(ExtensionOnlyMiddleware, settings=cfg)

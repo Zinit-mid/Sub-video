@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import io
 import threading
+import time
 import wave
 from typing import Any
 
@@ -46,6 +48,27 @@ class WhisperEngine:
         self._loading = False
         self._error: str | None = None
         self._active_device = ""
+        self._last_used_ts: float = 0.0
+
+    def unload_if_idle(self, idle_seconds: int) -> bool:
+        if idle_seconds <= 0 or self._model is None or self._loading:
+            return False
+        if time.monotonic() - self._last_used_ts < idle_seconds:
+            return False
+        with self._lock:
+            if self._model is None or time.monotonic() - self._last_used_ts < idle_seconds:
+                return False
+            self._model = None
+            gc.collect()
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            print(f"[Whisper] Đã tự xả VRAM do không dùng quá {idle_seconds}s.")
+            return True
 
     def is_installed(self) -> bool:
         return importlib.util.find_spec("faster_whisper") is not None
@@ -108,6 +131,7 @@ class WhisperEngine:
                         )
                         self._model = model
                         self._active_device = f"{dev}:{ctype}"
+                        self._last_used_ts = time.monotonic()
                         print(f"[Whisper] Đã nạp model {self._settings.whisper_model} trên {self._active_device}.")
                         return
                     except Exception as exc:
@@ -136,6 +160,7 @@ class WhisperEngine:
         lang_arg = None if not language or language == "auto" else language.strip()
 
         with self._lock:
+            self._last_used_ts = time.monotonic()
             try:
                 seg_iter, info = self._model.transcribe(
                     audio,

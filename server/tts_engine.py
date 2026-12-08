@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import gc
 import importlib.util
 import io
 import threading
+import time
 import wave
 from typing import Any
 
@@ -60,6 +62,27 @@ class VieneuEngine:
         self._sample_rate = 24000 if settings.vieneu_mode == "v3nano" else 48000
         self._voices: list[str] = []
         self._default_voice: str = ""
+        self._last_used_ts: float = 0.0
+
+    def unload_if_idle(self, idle_seconds: int) -> bool:
+        if idle_seconds <= 0 or self._tts is None or self._loading:
+            return False
+        if time.monotonic() - self._last_used_ts < idle_seconds:
+            return False
+        with self._lock:
+            if self._tts is None or time.monotonic() - self._last_used_ts < idle_seconds:
+                return False
+            self._tts = None
+            gc.collect()
+            try:
+                import torch
+
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            print(f"[VieNeu-TTS] Đã tự xả VRAM do không dùng quá {idle_seconds}s.")
+            return True
 
     def is_installed(self) -> bool:
         return importlib.util.find_spec("vieneu") is not None
@@ -157,6 +180,7 @@ class VieneuEngine:
                     pass
 
                 self._tts = tts
+                self._last_used_ts = time.monotonic()
                 print(
                     f"[VieNeu-TTS] Đã nạp xong ({self._settings.vieneu_mode}, {self._sample_rate} Hz, "
                     f"giọng mặc định: {self._default_voice or 'mặc định SDK'})."
@@ -193,6 +217,7 @@ class VieneuEngine:
 
         self.ensure_loaded()
         with self._lock:
+            self._last_used_ts = time.monotonic()
             chosen = self.resolve_voice(voice)
             try:
                 if chosen:

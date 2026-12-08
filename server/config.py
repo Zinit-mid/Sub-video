@@ -59,6 +59,7 @@ class Settings:
     vieneu_precision: str
     vieneu_voice: str
     vieneu_preload: bool
+    idle_unload_seconds: int
     whisper_model: str
     whisper_device: str
     cache_dir: Path
@@ -73,6 +74,12 @@ def load_settings() -> Settings:
         port = int(port_raw)
     except ValueError:
         port = 18765
+
+    idle_raw = os.environ.get("IDLE_UNLOAD_SECONDS", "600").strip()
+    try:
+        idle_unload_seconds = max(0, int(idle_raw))
+    except ValueError:
+        idle_unload_seconds = 600
 
     api_key = os.environ.get("TRANSLATE_API_KEY", "").strip()
     base_url = os.environ.get(
@@ -99,7 +106,8 @@ def load_settings() -> Settings:
         vieneu_backend=os.environ.get("VIENEU_BACKEND", "auto").strip() or "auto",
         vieneu_precision=os.environ.get("VIENEU_PRECISION", "fp32").strip() or "fp32",
         vieneu_voice=os.environ.get("VIENEU_VOICE", "Hải Đăng").strip(),
-        vieneu_preload=os.environ.get("VIENEU_PRELOAD", "1").strip() not in ("0", "false", "False"),
+        vieneu_preload=os.environ.get("VIENEU_PRELOAD", "0").strip() in ("1", "true", "True"),
+        idle_unload_seconds=idle_unload_seconds,
         whisper_model=os.environ.get("WHISPER_MODEL", "small").strip() or "small",
         whisper_device=os.environ.get("WHISPER_DEVICE", "auto").strip() or "auto",
         cache_dir=CACHE_DIR,
