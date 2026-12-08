@@ -1,0 +1,111 @@
+/* CSS tối giản với tiền tố sv- để không xung đột giao diện YouTube */
+
+.html5-video-player.sv-hide-native-cc .ytp-caption-window-container {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.sv-overlay {
+  position: absolute;
+  left: 50%;
+  bottom: 64px;
+  transform: translateX(-50%);
+  max-width: 82%;
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  transition: bottom 0.15s ease;
+}
+
+.html5-video-player.ytp-autohide .sv-overlay {
+  bottom: 24px;
+}
+
+.sv-subtitle-line {
+  background: rgba(12, 16, 22, 0.84);
+  color: #f8fafc;
+  font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 20px;
+  line-height: 1.4;
+  font-weight: 500;
+  text-align: center;
+  padding: 6px 14px;
+  border-radius: 6px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+  word-break: break-word;
+}
+
+.html5-video-player.ytp-fullscreen .sv-subtitle-line {
+  font-size: 28px;
+  padding: 8px 18px;
+}
+
+.sv-status {
+  font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 13px;
+  line-height: 1.35;
+  padding: 4px 10px;
+  border-radius: 999px;
+  max-width: 520px;
+  text-align: center;
+}
+
+.sv-status-info {
+  background: rgba(15, 23, 42, 0.86);
+  color: #e2e8f0;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+.sv-status-error {
+  background: rgba(127, 29, 29, 0.92);
+  color: #fee2e2;
+  border: 1px solid rgba(248, 113, 113, 0.55);
+}
+
+.sv-hidden {
+  display: none !important;
+}
+
+.sv-toggle-btn {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  width: auto !important;
+  padding: 0 6px !important;
+  vertical-align: top;
+}
+
+.sv-btn-pill {
+  display: inline-block;
+  font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 4px;
+  border: 1.5px solid rgba(255, 255, 255, 0.65);
+  color: rgba(255, 255, 255, 0.85);
+  background: transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.sv-toggle-btn.sv-active .sv-btn-pill {
+  background: #14b8a6;
+  border-color: #14b8a6;
+  color: #042f2e;
+}
+
+.sv-toggle-btn.sv-loading .sv-btn-pill {
+  background: #eab308;
+  border-color: #eab308;
+  color: #1f1600;
+}
+
+.sv-toggle-btn.sv-error .sv-btn-pill {
+  background: #ef4444;
+  border-color: #ef4444;
+  color: #ffffff;
+}

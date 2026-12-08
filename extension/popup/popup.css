@@ -1,0 +1,186 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  width: 340px;
+  margin: 0;
+  padding: 12px;
+  font-family: "Segoe UI", Roboto, Arial, sans-serif;
+  font-size: 13px;
+  color: #e2e8f0;
+  background: #0f172a;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.header h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.tag {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #134e4a;
+  color: #5eead4;
+}
+
+.card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+
+.row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.status-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.status-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.badge {
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #334155;
+  color: #cbd5e1;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge.ok {
+  background: #064e3b;
+  color: #6ee7b7;
+}
+
+.badge.warn {
+  background: #713f12;
+  color: #fde047;
+}
+
+.badge.err {
+  background: #7f1d1d;
+  color: #fca5a5;
+}
+
+.hint {
+  margin: 8px 0 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: #450a0a;
+  color: #fecaca;
+}
+
+.hidden {
+  display: none;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.field span {
+  font-size: 12px;
+  color: #cbd5e1;
+}
+
+.field code {
+  color: #5eead4;
+  font-size: 11px;
+}
+
+input,
+textarea {
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid #475569;
+  border-radius: 6px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-family: inherit;
+  font-size: 12px;
+}
+
+input:focus,
+textarea:focus {
+  outline: none;
+  border-color: #14b8a6;
+}
+
+.inline-row {
+  display: flex;
+  gap: 6px;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.btn-primary {
+  padding: 7px 14px;
+  background: #14b8a6;
+  color: #042f2e;
+}
+
+.btn-secondary {
+  padding: 6px 10px;
+  background: #334155;
+  color: #f8fafc;
+  flex-shrink: 0;
+}
+
+.btn-link {
+  background: transparent;
+  color: #5eead4;
+  padding: 2px 4px;
+}
+
+.save-msg {
+  font-size: 12px;
+  color: #6ee7b7;
+}

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>SubVideo Việt</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <h1>SubVideo Việt</h1>
+    <span class="tag">Mốc 1: Phụ đề</span>
+  </header>
+
+  <section class="card" id="statusCard">
+    <div class="row-between">
+      <strong>Trạng thái kết nối</strong>
+      <button type="button" id="checkBtn" class="btn-link">Kiểm tra</button>
+    </div>
+    <ul class="status-list">
+      <li><span>Máy chủ (127.0.0.1)</span><span id="stServer" class="badge">...</span></li>
+      <li><span>API dịch</span><span id="stTranslate" class="badge">...</span></li>
+      <li><span>VieNeu-TTS</span><span id="stVieneu" class="badge">...</span></li>
+    </ul>
+    <p id="statusDetail" class="hint hidden"></p>
+  </section>
+
+  <form id="settingsForm" class="card">
+    <label class="field">
+      <span>Extension ID (dán vào <code>ALLOWED_EXTENSION_ID</code> trong <code>server/.env</code>)</span>
+      <div class="inline-row">
+        <input type="text" id="extId" readonly />
+        <button type="button" id="copyExtId" class="btn-secondary">Chép</button>
+      </div>
+    </label>
+
+    <label class="field">
+      <span>Cổng máy chủ cục bộ</span>
+      <input type="number" id="serverPort" min="1024" max="65535" value="18765" required />
+    </label>
+
+    <label class="field">
+      <span>Token bảo mật (<code>X-SubVideo-Token</code> từ terminal máy chủ)</span>
+      <input type="password" id="authToken" placeholder="Dán token tại đây" autocomplete="off" />
+    </label>
+
+    <label class="field">
+      <span>Tên riêng &amp; thuật ngữ giữ nguyên (mỗi dòng 1 từ)</span>
+      <textarea id="glossary" rows="4" placeholder="Chrome&#10;Manifest V3&#10;Python&#10;VRAM"></textarea>
+    </label>
+
+    <div class="actions">
+      <button type="submit" class="btn-primary">Lưu cài đặt</button>
+      <span id="saveMsg" class="save-msg"></span>
+    </div>
+  </form>
+
+  <script src="popup.js"></script>
+</body>
+</html>
