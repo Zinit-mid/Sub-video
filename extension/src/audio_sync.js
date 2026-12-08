@@ -204,6 +204,11 @@ window.SubVideoAudioSync = (() => {
     async function fetchOneAudio(token, sentence, viText) {
       if (token !== runId || !enabled || !videoId) return;
       if (audioMap.has(sentence.key) || inFlight.has(sentence.key)) return;
+      const speakable = String(viText || "").replace(/>>+/g, " ").trim();
+      if (!speakable || !/[\p{L}\p{N}]/u.test(speakable)) {
+        playedKeys.add(sentence.key);
+        return;
+      }
 
       inFlight.add(sentence.key);
       try {
@@ -212,7 +217,7 @@ window.SubVideoAudioSync = (() => {
           payload: {
             video_id: videoId,
             key: sentence.key,
-            text: viText,
+            text: speakable,
             voice: options.voice || undefined,
           },
         });

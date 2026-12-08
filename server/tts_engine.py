@@ -186,8 +186,10 @@ class VieneuEngine:
 
     def synthesize_wav(self, text: str, voice: str | None = None) -> tuple[bytes, int, str]:
         clean_text = " ".join(str(text or "").replace(">>", " ").split()).strip()
-        if not clean_text:
-            raise TTSError("Văn bản đọc rỗng.", status_code=400)
+        if not clean_text or not any(ch.isalnum() for ch in clean_text):
+            silence = np.zeros(int(self._sample_rate * 0.05), dtype=np.float32)
+            wav_bytes, duration_ms = _encode_wav_pcm16(silence, self._sample_rate)
+            return wav_bytes, duration_ms, self.resolve_voice(voice)
 
         self.ensure_loaded()
         with self._lock:

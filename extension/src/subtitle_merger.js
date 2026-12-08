@@ -19,6 +19,7 @@ window.SubVideoMerger = (() => {
   function cleanText(raw) {
     return String(raw || "")
       .replace(HTML_TAG_RE, " ")
+      .replace(/>>+/g, " ")
       .replace(/\r?\n/g, " ")
       .replace(INLINE_NOISE_RE, " ")
       .replace(/[♪♫]/g, " ")
