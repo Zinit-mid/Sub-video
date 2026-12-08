@@ -185,7 +185,7 @@ class VieneuEngine:
         return self._default_voice or self._settings.vieneu_voice
 
     def synthesize_wav(self, text: str, voice: str | None = None) -> tuple[bytes, int, str]:
-        clean_text = " ".join(str(text or "").split()).strip()
+        clean_text = " ".join(str(text or "").replace(">>", " ").split()).strip()
         if not clean_text:
             raise TTSError("Văn bản đọc rỗng.", status_code=400)
 

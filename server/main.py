@@ -9,6 +9,7 @@ import asyncio
 import sys
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import quote
 
 import uvicorn
 from fastapi import FastAPI, Query, Request
@@ -72,7 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 headers={
                     "X-SubVideo-Duration-Ms": str(dur_ms),
                     "X-SubVideo-Cached": "1",
-                    "X-SubVideo-Voice": voice_hint,
+                    "X-SubVideo-Voice": quote(voice_hint, safe=""),
                 },
             )
 
@@ -94,7 +95,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             headers={
                 "X-SubVideo-Duration-Ms": str(dur_ms),
                 "X-SubVideo-Cached": "0",
-                "X-SubVideo-Voice": used_voice,
+                "X-SubVideo-Voice": quote(used_voice, safe=""),
             },
         )
 

@@ -19,7 +19,7 @@ const PROVIDERS = {
   groq: {
     label: "Groq",
     baseUrl: "https://api.groq.com/openai/v1",
-    defaultModel: "llama-3.3-70b-versatile",
+    defaultModel: "openai/gpt-oss-20b",
     protocol: "openai",
   },
   openai: {
