@@ -1,0 +1,78 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.3.0)"
+        required: true
+        default: "v0.3.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Package Chrome Extension ZIP
+        shell: pwsh
+        run: |
+          python scripts/package_extension.py
+
+      - name: Compile SubVideo-Voice-Setup.exe (Inno Setup 6)
+        shell: pwsh
+        run: |
+          $iscc = @(
+            "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+            "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "${env:ProgramFiles}\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+
+          if (-not $iscc) {
+            throw "Inno Setup 6 (ISCC.exe) not found."
+          }
+
+          & $iscc "installer\SubVideoVoice.iss"
+          Get-ChildItem dist
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $assets = Get-ChildItem dist\* | Select-Object -ExpandProperty FullName
+
+          $exists = $true
+          try {
+            gh release view $tag | Out-Null
+          } catch {
+            $exists = $false
+          }
+
+          if ($exists) {
+            gh release upload $tag $assets --clobber
+          } else {
+            gh release create $tag $assets `
+              --title "SubVideo $tag" `
+              --notes "SubVideo $tag — Tiện ích Chrome dịch phụ đề đa ngôn ngữ & song ngữ + Bộ cài 1-click Lồng tiếng Việt (VieNeu-TTS) cho Windows."
+          }
