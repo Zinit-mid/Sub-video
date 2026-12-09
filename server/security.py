@@ -60,6 +60,7 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
         ext_id_header = request.headers.get("x-subvideo-extension-id", "").strip()
         sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
 
+        verified_ext_id = ""
         if origin:
             origin_ext_id = _parse_extension_origin(origin)
             if not origin_ext_id:
@@ -72,8 +73,9 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
                     status_code=403,
                     content={"error": "Origin không khớp ALLOWED_EXTENSION_ID trong server/.env."},
                 )
+            verified_ext_id = origin_ext_id
         else:
-            # Chrome MV3 với host_permissions đôi khi bỏ qua Origin trên GET.
+            # Chrome MV3 với host_permissions đôi khi bỏ qua Origin trên GET/POST từ service worker.
             # Chỉ cho phép khi không phải cross-site và có header Extension ID hợp lệ.
             if sec_fetch_site == "cross-site":
                 return JSONResponse(
@@ -90,9 +92,17 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
                     status_code=403,
                     content={"error": "Extension ID không khớp ALLOWED_EXTENSION_ID trong server/.env."},
                 )
+            verified_ext_id = ext_id_header
+
+        request.state.extension_id = verified_ext_id
 
         if request.method == "OPTIONS":
             return _attach_cors(Response(status_code=204), origin)
+
+        # Cho phép bắt tay ghép nối lần đầu POST /pair (vẫn đã qua kiểm tra Host 127.0.0.1 + Chrome Extension ID)
+        if request.method == "POST" and request.url.path == "/pair":
+            response = await call_next(request)
+            return _attach_cors(response, origin)
 
         provided_token = request.headers.get("x-subvideo-token", "")
         if not hmac.compare_digest(provided_token, self._settings.auth_token):

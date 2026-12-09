@@ -5,6 +5,7 @@ from __future__ import annotations
 import gc
 import importlib.util
 import io
+import json
 import threading
 import time
 import wave
@@ -12,10 +13,35 @@ from typing import Any
 
 import numpy as np
 
-from .config import Settings
+from .config import VOICES_CACHE_FILE, Settings
 
 # Danh sách giọng trung tính dễ nghe ưu tiên làm mặc định nếu người dùng không chỉ định
 PREFERRED_DEFAULT_VOICES = ("Hải Đăng", "Mai Anh", "Minh Quân", "Thùy Dung", "Trúc Ly")
+
+
+def _load_cached_voices() -> list[str]:
+    if not VOICES_CACHE_FILE.exists():
+        return []
+    try:
+        data = json.loads(VOICES_CACHE_FILE.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [str(v).strip() for v in data if str(v).strip()]
+    except Exception:
+        pass
+    return []
+
+
+def _save_cached_voices(voices: list[str]) -> None:
+    if not voices:
+        return
+    try:
+        VOICES_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        VOICES_CACHE_FILE.write_text(
+            json.dumps(voices, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
 
 class TTSError(RuntimeError):
@@ -60,8 +86,8 @@ class VieneuEngine:
         self._loading = False
         self._error: str | None = None
         self._sample_rate = 24000 if settings.vieneu_mode == "v3nano" else 48000
-        self._voices: list[str] = []
-        self._default_voice: str = ""
+        self._voices: list[str] = _load_cached_voices()
+        self._default_voice: str = self._pick_default_voice(self._voices) if self._voices else ""
         self._last_used_ts: float = 0.0
 
     def unload_if_idle(self, idle_seconds: int) -> bool:
@@ -158,17 +184,26 @@ class VieneuEngine:
                     self._sample_rate = int(getattr(tts, "sample_rate"))
 
                 voices: list[str] = []
+                seen: set[str] = set()
                 try:
                     for item in tts.list_preset_voices():
+                        vname = ""
                         if isinstance(item, (tuple, list)) and len(item) >= 2:
-                            voices.append(str(item[1]))
+                            vname = str(item[1]).strip()
+                        elif isinstance(item, dict):
+                            vname = str(item.get("id") or item.get("name") or item.get("voice") or "").strip()
                         else:
-                            voices.append(str(item))
+                            vname = str(item).strip()
+                        if vname and vname not in seen:
+                            seen.add(vname)
+                            voices.append(vname)
                 except Exception:
-                    voices = []
+                    voices = self._voices[:]
 
-                self._voices = voices
-                self._default_voice = self._pick_default_voice(voices)
+                if voices:
+                    self._voices = voices
+                    _save_cached_voices(voices)
+                self._default_voice = self._pick_default_voice(self._voices)
 
                 # Làm nóng nhanh 1 câu ngắn để CUDA graph sẵn sàng trước khi người dùng xem
                 try:

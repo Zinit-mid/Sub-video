@@ -42,5 +42,11 @@ if /I "%INST_W%"=="Y" (
 )
 
 echo.
-echo Hoan tat! Tu gio ban chi can nhap dup run_server.bat khi muon dung Long tieng / Whisper.
+echo [4/4] Dang tu dong lien ket voi Chrome/Edge (khong can copy Token)...
+".venv\Scripts\python.exe" -m server.register_native_host
+
+echo.
+echo Hoan tat!
+echo - Tu gio tien ich Chrome co the TU DONG bat may chu long tieng an.
+echo - Hoac ban co the nhap dup run_server_hidden.vbs (khong hien cua so).
 pause

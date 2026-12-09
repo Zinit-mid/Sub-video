@@ -17,6 +17,7 @@ const stVieneu = document.getElementById("stVieneu");
 const dubLangNote = document.getElementById("dubLangNote");
 const dubControls = document.getElementById("dubControls");
 const vieneuVoiceSelect = document.getElementById("vieneuVoice");
+const previewVoiceBtn = document.getElementById("previewVoiceBtn");
 const checkLocalBtn = document.getElementById("checkLocalBtn");
 const quickTokenBox = document.getElementById("quickTokenBox");
 const quickServerTokenInput = document.getElementById("quickServerToken");
@@ -364,6 +365,23 @@ function populateVoices(voices, selected) {
   if (selected) vieneuVoiceSelect.value = selected;
 }
 
+let previewAudioEl = null;
+
+function applyLocalHealthData(data) {
+  quickTokenBox.classList.add("hidden");
+  const vn = (data && data.vieneu) || {};
+  if (vn.ready) lastLocalState = { kind: "readyVoice", voice: vn.voice || vn.mode };
+  else if (vn.loading) lastLocalState = { kind: "loading" };
+  else if (vn.installed) lastLocalState = { kind: "autoLoad" };
+  else lastLocalState = { kind: "notInstalled" };
+  renderLocalBadge();
+
+  if (Array.isArray(vn.voices) && vn.voices.length > 0) {
+    populateVoices(vn.voices, savedVoice);
+  }
+  if (vn.error) showBox(localDetail, vn.error, true);
+}
+
 async function refreshLocalHealth() {
   if (targetLangSelect.value !== "vi") {
     updateDubSectionForLang(targetLangSelect.value);
@@ -377,23 +395,12 @@ async function refreshLocalHealth() {
   if (!res.ok) {
     lastLocalState = { kind: "disconnected" };
     renderLocalBadge();
-    quickTokenBox.classList.remove("hidden");
+    quickTokenBox.classList.toggle("hidden", !res.needsManualToken);
     showBox(localDetail, res.error || tr("localStartHint"), true);
     return;
   }
 
-  quickTokenBox.classList.add("hidden");
-  const vn = (res.data && res.data.vieneu) || {};
-  if (vn.ready) lastLocalState = { kind: "readyVoice", voice: vn.voice || vn.mode };
-  else if (vn.loading) lastLocalState = { kind: "loading" };
-  else if (vn.installed) lastLocalState = { kind: "autoLoad" };
-  else lastLocalState = { kind: "notInstalled" };
-  renderLocalBadge();
-
-  if (Array.isArray(vn.voices) && vn.voices.length > 0) {
-    populateVoices(vn.voices, savedVoice);
-  }
-  if (vn.error) showBox(localDetail, vn.error, true);
+  applyLocalHealthData(res.data);
 }
 
 // --- Sự kiện màn hình chính ---
@@ -437,6 +444,42 @@ quickSaveBtn.addEventListener("click", async () => {
 vieneuVoiceSelect.addEventListener("change", async () => {
   savedVoice = vieneuVoiceSelect.value;
   await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", vieneuVoice: savedVoice });
+});
+
+previewVoiceBtn.addEventListener("click", async () => {
+  previewVoiceBtn.disabled = true;
+  previewVoiceBtn.textContent = tr("btnPreviewLoading");
+  showBox(localDetail, "");
+
+  try {
+    if (previewAudioEl) {
+      previewAudioEl.pause();
+      previewAudioEl = null;
+    }
+    const res = await sendMsg({
+      type: "SUBVIDEO_PREVIEW_VOICE",
+      voice: vieneuVoiceSelect.value || "",
+    });
+    if (!res.ok || !res.wavBase64) {
+      quickTokenBox.classList.toggle("hidden", !res.needsManualToken);
+      showBox(localDetail, res.error || tr("previewError"), true);
+      return;
+    }
+
+    if (res.health) {
+      applyLocalHealthData(res.health);
+    } else if (Array.isArray(res.voices) && res.voices.length > 0) {
+      populateVoices(res.voices, savedVoice);
+    }
+
+    previewAudioEl = new Audio(`data:audio/wav;base64,${res.wavBase64}`);
+    await previewAudioEl.play();
+  } catch (err) {
+    showBox(localDetail, (err && err.message) || tr("previewError"), true);
+  } finally {
+    previewVoiceBtn.disabled = false;
+    previewVoiceBtn.textContent = tr("btnPreviewVoice");
+  }
 });
 
 quickTokenBtn.addEventListener("click", async () => {

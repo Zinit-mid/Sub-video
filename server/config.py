@@ -28,6 +28,8 @@ def _resolve_data_dir() -> Path:
 DATA_DIR = _resolve_data_dir()
 CACHE_DIR = DATA_DIR / "cache"
 TOKEN_FILE = DATA_DIR / "token.txt"
+PAIRED_EXT_FILE = DATA_DIR / "paired_ext.txt"
+VOICES_CACHE_FILE = DATA_DIR / "voices_cache.json"
 ENV_FILE = SERVER_DIR / ".env"
 
 # Luôn khóa cứng địa chỉ loopback, không bao giờ lắng nghe ngoài máy
@@ -60,6 +62,24 @@ def _load_or_create_token() -> str:
     token = secrets.token_urlsafe(24)
     TOKEN_FILE.write_text(token + "\n", encoding="utf-8")
     return token
+
+
+def load_paired_extension_id() -> str:
+    if PAIRED_EXT_FILE.exists():
+        try:
+            val = PAIRED_EXT_FILE.read_text(encoding="utf-8").strip()
+            if len(val) == 32 and all("a" <= ch <= "p" for ch in val):
+                return val
+        except OSError:
+            pass
+    return ""
+
+
+def save_paired_extension_id(ext_id: str) -> None:
+    clean = str(ext_id or "").strip()
+    if len(clean) == 32 and all("a" <= ch <= "p" for ch in clean):
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        PAIRED_EXT_FILE.write_text(clean + "\n", encoding="utf-8")
 
 
 @dataclass(frozen=True)

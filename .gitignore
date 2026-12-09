@@ -9,6 +9,7 @@ venv/
 .env
 server/data/
 benchmark/out/
+dist/
 
 # OS / Editor
 .DS_Store

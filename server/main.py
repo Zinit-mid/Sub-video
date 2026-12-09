@@ -18,7 +18,14 @@ from pydantic import BaseModel, Field
 
 from .asr_engine import ASRError, WhisperEngine
 from .cache_store import CacheStore
-from .config import ENV_FILE, SERVER_DIR, Settings, load_settings
+from .config import (
+    ENV_FILE,
+    SERVER_DIR,
+    Settings,
+    load_paired_extension_id,
+    load_settings,
+    save_paired_extension_id,
+)
 from .security import ExtensionOnlyMiddleware
 from .tts_engine import TTSError, VieneuEngine
 
@@ -28,6 +35,11 @@ class TTSRequest(BaseModel):
     key: str = Field(min_length=1, max_length=120)
     text: str = Field(min_length=1, max_length=1200)
     voice: str | None = Field(default=None, max_length=80)
+
+
+class TTSPreviewRequest(BaseModel):
+    voice: str | None = Field(default=None, max_length=80)
+    text: str | None = Field(default=None, max_length=240)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -61,6 +73,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="SubVideo Local Server", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.add_middleware(ExtensionOnlyMiddleware, settings=cfg)
 
+    @app.post("/pair")
+    async def pair_extension(request: Request) -> JSONResponse:
+        ext_id = getattr(request.state, "extension_id", "") or ""
+        if not ext_id:
+            return JSONResponse(status_code=403, content={"error": "Thiếu danh tính Chrome Extension."})
+
+        locked_id = cfg.allowed_extension_id or load_paired_extension_id()
+        if locked_id and locked_id != ext_id:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "error": "Máy chủ đã ghép nối với một Extension ID khác. Nếu bạn vừa cài lại tiện ích, xóa tệp paired_ext.txt hoặc dán Token thủ công."
+                },
+            )
+        if not locked_id:
+            try:
+                save_paired_extension_id(ext_id)
+            except OSError:
+                pass
+
+        return JSONResponse(
+            content={
+                "ok": True,
+                "token": cfg.auth_token,
+                "port": cfg.port,
+                "extension_id": ext_id,
+            }
+        )
+
     @app.get("/health")
     async def health() -> dict[str, Any]:
         return {
@@ -68,10 +109,56 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "server": "running",
             "host": cfg.host,
             "port": cfg.port,
-            "extension_id_locked": bool(cfg.allowed_extension_id),
+            "extension_id_locked": bool(cfg.allowed_extension_id or load_paired_extension_id()),
             "vieneu": tts_engine.status(),
             "whisper": asr_engine.status(),
         }
+
+    @app.post("/tts/preview")
+    async def preview_tts(payload: TTSPreviewRequest) -> Response:
+        sample_text = (payload.text or "").strip() or "Xin chào, đây là giọng lồng tiếng Việt của SubVideo."
+        req_voice = (payload.voice or "").strip() or None
+        voice_hint = tts_engine.resolve_voice(req_voice)
+        preview_key = f"preview_{voice_hint or 'default'}"
+
+        try:
+            cached = cache.load_audio("preview", preview_key, voice_hint, sample_text)
+        except ValueError:
+            cached = None
+
+        if cached is not None and tts_engine.status().get("voices"):
+            wav_bytes, dur_ms = cached
+            return Response(
+                content=wav_bytes,
+                media_type="audio/wav",
+                headers={
+                    "X-SubVideo-Duration-Ms": str(dur_ms),
+                    "X-SubVideo-Cached": "1",
+                    "X-SubVideo-Voice": quote(voice_hint, safe=""),
+                },
+            )
+
+        try:
+            wav_bytes, dur_ms, used_voice = await asyncio.to_thread(
+                tts_engine.synthesize_wav, sample_text, req_voice
+            )
+        except TTSError as exc:
+            return JSONResponse(status_code=exc.status_code, content={"error": str(exc)})
+
+        try:
+            cache.save_audio("preview", f"preview_{used_voice or 'default'}", used_voice, sample_text, wav_bytes)
+        except Exception:
+            pass
+
+        return Response(
+            content=wav_bytes,
+            media_type="audio/wav",
+            headers={
+                "X-SubVideo-Duration-Ms": str(dur_ms),
+                "X-SubVideo-Cached": "0",
+                "X-SubVideo-Voice": quote(used_voice, safe=""),
+            },
+        )
 
     @app.post("/tts")
     async def synthesize_tts(payload: TTSRequest) -> Response:

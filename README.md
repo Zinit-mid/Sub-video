@@ -1,32 +1,42 @@
-# SubVideo Việt (Chrome Manifest V3)
+# SubVideo (Chrome Manifest V3)
 
-Tiện ích Chrome tự viết từ đầu, tối giản và linh hoạt:
-- **Mốc 1 — Phụ đề dịch (độc lập 100% trong Chrome)**: không cần cài Python hay mở máy chủ. Hỗ trợ Claude, Google Gemini, Groq, OpenAI, DeepSeek, OpenRouter; tự ghép câu, giữ ngữ cảnh + glossary, bỏ qua dịch nếu video đã có phụ đề tiếng Việt, lưu cache theo từng video trong IndexedDB.
-- **Mốc 2 — Lồng tiếng VieNeu-TTS cục bộ (tùy chọn)**: bật nút **`ĐỌC`** ngay trên trình phát YouTube/HTML5 khi đã chạy `run_server.bat`. Tự prefetch 30–60 giây, tăng tốc tối đa 1,3× giữ cao độ, giảm tiếng gốc (ducking), chỉnh âm lượng/tốc độ/độ lệch ngay trên video, lưu cache WAV theo video trên đĩa.
-- **Mốc 3 — Trang web khác & Video không có phụ đề (Whisper)**:
-  - Hỗ trợ video HTML5 có phụ đề `.vtt` / `.srt` / `<track>` trên các trang học tập/video khác (Coursera, Udemy, TED, Vimeo...).
-  - Hỗ trợ video không có phụ đề bằng **Whisper cục bộ** (`faster-whisper`, giấy phép MIT, không cần FFmpeg).
-  - **Tự chặn tuyệt đối Netflix và các trang/video có DRM chống sao chép.**
+Tiện ích Chrome tự viết từ đầu, tối giản, chạy phụ đề dịch **độc lập 100% trong Chrome** và có tùy chọn **Lồng tiếng Việt (VieNeu-TTS)** + **Nghe tiếng (Whisper)** chạy cục bộ trên `127.0.0.1`:
 
-Xem chi tiết giấy phép tại [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+- **9 ngôn ngữ đích & 9 ngôn ngữ hiển thị tiện ích**: Tiếng Việt, English, 日本語, 한국어, 中文, Français, Deutsch, Español, ภาษาไทย.
+- **Phụ đề song ngữ**: hiện đồng thời dòng gốc + bản dịch, bật/tắt 1 chạm ngay trong popup hoặc bảng `⚙` trên trình phát.
+- **Dịch thông minh & đa API dự phòng**: ghép phụ đề bị cắt vụn thành câu trọn ý, giữ ngữ cảnh + bảng thuật ngữ, tự bỏ qua dịch nếu video đã có phụ đề đúng ngôn ngữ đích, tự chuyển sang API dự phòng khi gặp lỗi 429/503 (Gemini, Groq, Claude, OpenAI, DeepSeek, OpenRouter hoặc Custom), lưu cache IndexedDB theo từng `(video, ngôn ngữ)`.
+- **YouTube + Trang web HTML5 khác + Whisper**: hỗ trợ trang video HTML5 thông thường và chế độ nghe tiếng trực tiếp cho video không có phụ đề; **chặn tuyệt đối Netflix và các nền tảng DRM**.
+- **Lồng tiếng Tiếng Việt cực gọn**: tự ghép nối an toàn (không cần copy Token), hỗ trợ Chrome Native Messaging tự bật máy chủ ẩn không hiện cửa sổ PowerShell, chọn giọng + nút **`▶ Nghe thử`** ngay trên popup, tăng tốc tối đa `1.3×`, tự giảm tiếng gốc (ducking).
 
----
-
-## 1. Chỉ xem phụ đề dịch (0 phần mềm cài thêm)
-
-1. Mở `chrome://extensions` → bật **Developer mode** → bấm **Load unpacked** → chọn thư mục **`extension/`**.
-2. Bấm icon **SubVideo Việt** trên thanh tiện ích Chrome → tab **Dịch phụ đề** → dán **API key** (Claude / Gemini / Groq...) → bấm **Lưu & Kiểm tra**.
-3. Mở video YouTube → bấm nút **`VI`** góc dưới bên phải trình phát.
-   - Với trang web khác (Coursera, Udemy, TED, Vimeo...): mở popup → tab **Lồng tiếng & Trang khác** → bấm **Bật phụ đề trên trang web này**.
+Xem giấy phép thành phần bên thứ ba tại [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) và chính sách quyền riêng tư tại [PRIVACY.md](PRIVACY.md).
 
 ---
 
-## 2. Dùng thêm Lồng tiếng VieNeu-TTS (và/hoặc Whisper)
+## 1. Chỉ dùng phụ đề dịch (không cần cài phần mềm ngoài)
 
-1. **Lần đầu trên máy mới**: nhấp đúp **`install.bat`** *(nếu máy đã cài sẵn `.venv` với `vieneu` từ bước đo tốc độ thì bỏ qua bước này; nếu muốn thêm Whisper cho video không phụ đề chỉ cần chạy `pip install faster-whisper` trong `.venv`)*.
-2. **Mỗi lần muốn lồng tiếng / Whisper**: nhấp đúp **`run_server.bat`** → chép dòng **Token bảo mật** hiện ra.
-3. Trong popup Chrome → tab **Lồng tiếng & Trang khác** → dán **Token bảo mật** → bấm **Lưu máy chủ** (thấy **Máy chủ** và **VieNeu-TTS** báo xanh là xong; lần sau không cần dán lại).
-4. Trên trình phát YouTube:
-   - Bấm **`ĐỌC`** để bật/tắt lồng tiếng VieNeu-TTS.
-   - Bấm **`⚙`** ngay cạnh để chỉnh âm lượng giọng đọc, mức giảm tiếng gốc, tốc độ cơ sở và độ lệch thời gian (±ms).
-   - Với video không có phụ đề: mở popup → tab **Lồng tiếng & Trang khác** → bấm **Bật Whisper (video không có phụ đề)**.
+1. Mở `chrome://extensions` → bật **Developer mode** → **Load unpacked** → chọn thư mục **`extension/`**.
+2. Bấm icon **SubVideo** trên thanh Chrome → chọn **Ngôn ngữ hiển thị** (góc phải) & **Ngôn ngữ dịch** → dán **API key** (Gemini / Groq / Claude...) → bấm **Lưu**.
+3. Mở video YouTube → bấm nút mã ngôn ngữ (`VI`, `EN`, `JA`...) góc dưới bên phải trình phát.
+   - Trên trang web video HTML5 khác: mở popup → bấm **Dịch trang web này**.
+
+---
+
+## 2. Dùng thêm Lồng tiếng Tiếng Việt (VieNeu-TTS) & Whisper
+
+1. **Cài đặt 1 lần**: nhấp đúp **`install.bat`** (hoặc dùng bộ cài 1-click `installer\setup_on_first_run.bat`).
+2. **Liên kết tự động với Chrome (1 lần)**: nếu bạn đã cài sẵn `.venv` từ trước, nhấp đúp **`connect_chrome.bat`** để tiện ích Chrome tự bật máy chủ ẩn mỗi khi cần (không cần mở PowerShell hay copy Token).
+3. Mở popup **SubVideo** → chọn giọng đọc → bấm **`▶ Nghe thử`**, rồi bấm **`ĐỌC`** ngay trên trình phát YouTube.
+   - Bấm **`⚙`** trên trình phát để bật/tắt song ngữ, chỉnh âm lượng giọng đọc, mức giảm tiếng gốc, tốc độ cơ sở và độ lệch thời gian.
+   - Với video không có phụ đề: bấm **Nghe tiếng (Whisper)** trong popup.
+
+---
+
+## 3. Đóng gói phát hành (Chrome Web Store & Bộ cài Windows)
+
+Xem hướng dẫn chi tiết và nội dung mẫu duyệt Google tại [store/CHROME_WEB_STORE_GUIDE.md](store/CHROME_WEB_STORE_GUIDE.md).
+
+- Tạo tệp `.zip` tải lên Chrome Web Store:
+  ```bash
+  python scripts/package_extension.py
+  ```
+- Trên Windows, nhấp đúp **`installer\build_release.bat`** để đóng gói đồng thời `.zip` cho Chrome Web Store và **`SubVideo-Voice-Setup-v0.3.0.exe`** (khi đã cài Inno Setup 6).

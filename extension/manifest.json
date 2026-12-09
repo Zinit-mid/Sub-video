@@ -13,7 +13,8 @@
     "activeTab",
     "scripting",
     "tabCapture",
-    "offscreen"
+    "offscreen",
+    "nativeMessaging"
   ],
   "host_permissions": [
     "https://www.youtube.com/*",
