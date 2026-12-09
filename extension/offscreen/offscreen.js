@@ -1,8 +1,8 @@
 // Offscreen document: thu âm thanh tab đang phát qua tabCapture, phát lại nguyên vẹn ra loa,
-// đồng thời cắt từng đoạn ~4 giây thành WAV 16 kHz mono PCM16 gửi sang local Whisper (không cần FFmpeg).
+// đồng thời cắt từng đoạn ~2,5 giây thành WAV 16 kHz mono PCM16 gửi sang local Whisper (không cần FFmpeg).
 
 const TARGET_SAMPLE_RATE = 16000;
-const CHUNK_SECONDS = 4.0;
+const CHUNK_SECONDS = 2.5;
 
 let activeStream = null;
 let audioCtx = null;

@@ -1138,34 +1138,22 @@ async function startWhisperForTab(tab) {
   return { ok: true, active: true, tabId: tab.id };
 }
 
-async function handleAsrChunk(tabId, wavBase64) {
-  if (!whisperTabId || tabId !== whisperTabId || asrBusy) return;
-  asrBusy = true;
+let pendingAsrChunk = null;
+let liveSeqCounter = 0;
+let lastDisplayedLiveSeq = 0;
+
+async function translateAndDisplayLive(tabId, seq, text, lang) {
+  if (!whisperTabId || tabId !== whisperTabId) return;
   try {
-    const bytes = base64ToUint8Array(wavBase64);
-    const asrRes = await callLocalServer("/asr?language=auto", {
-      method: "POST",
-      binaryBody: bytes,
-    });
-    if (!asrRes.ok) {
-      await chrome.tabs.sendMessage(tabId, {
-        type: "SUBVIDEO_LIVE_CAPTION",
-        error: asrRes.error || "Whisper lỗi khi nhận dạng.",
-      });
-      return;
-    }
-
-    const text = String((asrRes.data && asrRes.data.text) || "").trim();
-    const lang = String((asrRes.data && asrRes.data.language) || "").toLowerCase();
-    if (!text) return;
-
     const cfg = await getSettings();
     const targetLang = cfg.targetLang || "vi";
 
     // Nếu giọng nói gốc đã trùng đúng ngôn ngữ đích thì hiển thị luôn, không dịch lại
     if (lang === targetLang || lang.startsWith(`${targetLang}-`)) {
-      whisperContext.push(text);
-      if (whisperContext.length > 5) whisperContext = whisperContext.slice(-5);
+      if (seq < lastDisplayedLiveSeq) return;
+      lastDisplayedLiveSeq = seq;
+      whisperContext.push({ orig: text, trans: text });
+      if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
       await chrome.tabs.sendMessage(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
         source: text,
@@ -1179,10 +1167,12 @@ async function handleAsrChunk(tabId, wavBase64) {
       video_title: whisperTitle,
       source_lang: lang || "auto",
       target_lang: targetLang,
+      translation_style: cfg.translationStyle || "auto",
       context: whisperContext,
-      items: [{ id: 1, key: `live_${Date.now()}`, start_ms: 0, end_ms: 4000, text }],
+      items: [{ id: 1, key: `live_${seq}`, start_ms: 0, end_ms: 2500, text }],
     });
 
+    if (!whisperTabId || tabId !== whisperTabId) return;
     if (!trRes.ok) {
       await chrome.tabs.sendMessage(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
@@ -1191,18 +1181,61 @@ async function handleAsrChunk(tabId, wavBase64) {
       return;
     }
 
+    if (seq < lastDisplayedLiveSeq) return;
+    lastDisplayedLiveSeq = seq;
+
     const vi = (trRes.data && trRes.data.items && trRes.data.items[0] && trRes.data.items[0].vi) || text;
-    whisperContext.push(vi);
-    if (whisperContext.length > 5) whisperContext = whisperContext.slice(-5);
+    whisperContext.push({ orig: text, trans: vi });
+    if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
 
     await chrome.tabs.sendMessage(tabId, {
       type: "SUBVIDEO_LIVE_CAPTION",
       source: text,
       vi,
     });
+  } catch (_e) {}
+}
+
+async function handleAsrChunk(tabId, wavBase64) {
+  if (!whisperTabId || tabId !== whisperTabId) return;
+  if (asrBusy) {
+    pendingAsrChunk = { tabId, wavBase64 };
+    return;
+  }
+  asrBusy = true;
+  try {
+    const bytes = base64ToUint8Array(wavBase64);
+    const asrRes = await callLocalServer("/asr?language=auto", {
+      method: "POST",
+      binaryBody: bytes,
+    });
+    if (!whisperTabId || tabId !== whisperTabId) return;
+    if (!asrRes.ok) {
+      await chrome.tabs.sendMessage(tabId, {
+        type: "SUBVIDEO_LIVE_CAPTION",
+        error: asrRes.error || "Whisper lỗi khi nhận dạng.",
+      });
+      return;
+    }
+
+    const text = String((asrRes.data && asrRes.data.text) || "").trim();
+    const lang = String((asrRes.data && asrRes.data.language) || "").toLowerCase();
+    if (!text) return;
+
+    liveSeqCounter += 1;
+    const seq = liveSeqCounter;
+    // Chạy dịch song song để Whisper có thể nhận dạng đoạn 2,5s tiếp theo ngay lập tức
+    void translateAndDisplayLive(tabId, seq, text, lang);
   } catch (_e) {
   } finally {
     asrBusy = false;
+    if (pendingAsrChunk && whisperTabId === pendingAsrChunk.tabId) {
+      const next = pendingAsrChunk;
+      pendingAsrChunk = null;
+      void handleAsrChunk(next.tabId, next.wavBase64);
+    } else {
+      pendingAsrChunk = null;
+    }
   }
 }
 
