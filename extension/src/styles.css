@@ -119,13 +119,15 @@
 .sv-float-bar {
   position: absolute;
   top: 10px;
-  right: 10px;
-  z-index: 2147483641;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2147483647;
   display: flex;
   gap: 5px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  background: rgba(12, 16, 22, 0.72);
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(12, 16, 22, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
   pointer-events: auto;
 }
 

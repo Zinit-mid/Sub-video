@@ -571,6 +571,10 @@
         window.SubVideoOverlay.setStatus(msg.error, { isError: true });
         return;
       }
+      if (msg.info) {
+        window.SubVideoOverlay.setStatus(msg.info, { isError: false });
+        return;
+      }
       if (msg.vi) {
         window.SubVideoOverlay.clearStatus();
         window.SubVideoOverlay.setSubtitle(msg.vi, settings.bilingual ? msg.source || "" : "");

@@ -159,7 +159,7 @@ async function startCapture(streamId, tabId) {
         sumSq += v * v;
       }
       const rms = Math.sqrt(sumSq / Math.max(1, pcm16.length));
-      if (rms < 0.005) return;
+      if (rms < 0.0015) return;
 
       const wavBase64 = encodeWavBase64(pcm16, TARGET_SAMPLE_RATE);
       chrome.runtime.sendMessage({
