@@ -10,12 +10,17 @@ const pageActionMsg = document.getElementById("pageActionMsg");
 
 const quickApiKeyInput = document.getElementById("quickApiKey");
 const quickSaveBtn = document.getElementById("quickSaveBtn");
+const keyLinksToggle = document.getElementById("keyLinksToggle");
+const keyLinksMenu = document.getElementById("keyLinksMenu");
 const statusDetail = document.getElementById("statusDetail");
 const quickSaveMsg = document.getElementById("quickSaveMsg");
 
 const stVieneu = document.getElementById("stVieneu");
 const dubLangNote = document.getElementById("dubLangNote");
 const dubControls = document.getElementById("dubControls");
+const dubReadyBox = document.getElementById("dubReadyBox");
+const dubInstallBox = document.getElementById("dubInstallBox");
+const retryLocalBtn = document.getElementById("retryLocalBtn");
 const vieneuVoiceSelect = document.getElementById("vieneuVoice");
 const previewVoiceBtn = document.getElementById("previewVoiceBtn");
 const checkLocalBtn = document.getElementById("checkLocalBtn");
@@ -134,11 +139,11 @@ function renderLocalBadge() {
   }
   const s = lastLocalState;
   if (s.kind === "checking") setBadge(stVieneu, tr("badgeChecking"), "");
-  else if (s.kind === "disconnected") setBadge(stVieneu, tr("localNotConnected"), "warn");
+  else if (s.kind === "disconnected") setBadge(stVieneu, tr("localNotConnected"), "");
   else if (s.kind === "readyVoice") setBadge(stVieneu, tr("localReadyVoice", { voice: s.voice }), "ok");
   else if (s.kind === "loading") setBadge(stVieneu, tr("localLoadingVoice"), "warn");
   else if (s.kind === "autoLoad") setBadge(stVieneu, tr("localAutoLoad"), "ok");
-  else if (s.kind === "notInstalled") setBadge(stVieneu, tr("localNotInstalled"), "err");
+  else if (s.kind === "notInstalled") setBadge(stVieneu, tr("localNotInstalled"), "");
   else setBadge(stVieneu, "...", "");
 }
 
@@ -338,9 +343,7 @@ async function testAllApis() {
   if (res.ok) {
     lastApiState = { kind: "readyCount", ok: res.okCount, total: res.totalCount };
     renderApiBadge();
-    if (res.okCount < res.totalCount) {
-      showBox(statusDetail, tr("backupApiError"), true);
-    }
+    showBox(statusDetail, "");
   } else {
     lastApiState = { kind: "notReady" };
     renderApiBadge();
@@ -369,12 +372,17 @@ let previewAudioEl = null;
 
 function applyLocalHealthData(data) {
   quickTokenBox.classList.add("hidden");
+  showBox(localDetail, "");
   const vn = (data && data.vieneu) || {};
   if (vn.ready) lastLocalState = { kind: "readyVoice", voice: vn.voice || vn.mode };
   else if (vn.loading) lastLocalState = { kind: "loading" };
   else if (vn.installed) lastLocalState = { kind: "autoLoad" };
   else lastLocalState = { kind: "notInstalled" };
   renderLocalBadge();
+
+  const installed = Boolean(vn.installed || vn.ready || vn.loading);
+  dubReadyBox.classList.toggle("hidden", !installed);
+  dubInstallBox.classList.toggle("hidden", installed);
 
   if (Array.isArray(vn.voices) && vn.voices.length > 0) {
     populateVoices(vn.voices, savedVoice);
@@ -395,8 +403,12 @@ async function refreshLocalHealth() {
   if (!res.ok) {
     lastLocalState = { kind: "disconnected" };
     renderLocalBadge();
+    dubReadyBox.classList.add("hidden");
+    dubInstallBox.classList.toggle("hidden", Boolean(res.needsManualToken));
     quickTokenBox.classList.toggle("hidden", !res.needsManualToken);
-    showBox(localDetail, res.error || tr("localStartHint"), true);
+    if (res.needsManualToken) {
+      showBox(localDetail, res.error || "", true);
+    }
     return;
   }
 
@@ -404,6 +416,12 @@ async function refreshLocalHealth() {
 }
 
 // --- Sự kiện màn hình chính ---
+
+keyLinksToggle.addEventListener("click", () => {
+  keyLinksMenu.classList.toggle("hidden");
+});
+
+retryLocalBtn.addEventListener("click", () => void refreshLocalHealth());
 
 uiLangSelect.addEventListener("change", async () => {
   const nextLang = uiLangSelect.value;

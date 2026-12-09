@@ -72,7 +72,15 @@
     </div>
     <div class="row-between api-foot">
       <span id="quickSaveMsg" class="save-msg hidden"></span>
-      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="btn-link" data-i18n="getFreeKey">Lấy key miễn phí ↗</a>
+      <button type="button" id="keyLinksToggle" class="btn-link" data-i18n="getApiKeyMenu">Lấy API key ▾</button>
+    </div>
+    <div id="keyLinksMenu" class="key-links-grid hidden">
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkGemini">Gemini (Miễn phí) ↗</a>
+      <a href="https://console.groq.com/keys" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkGroq">Groq (Nhanh, miễn phí) ↗</a>
+      <a href="https://openrouter.ai/keys" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkOpenRouter">OpenRouter (Miễn phí) ↗</a>
+      <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkClaude">Claude ↗</a>
+      <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkOpenAI">OpenAI ↗</a>
+      <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener" class="key-chip" data-i18n="keyLinkDeepSeek">DeepSeek ↗</a>
     </div>
     <p id="statusDetail" class="hint hidden"></p>
   </section>
@@ -89,12 +97,29 @@
     </p>
 
     <div id="dubControls">
-      <div class="inline-row">
+      <div id="dubReadyBox" class="inline-row">
         <select id="vieneuVoice" data-i18n-title="voiceSelectTitle" title="Chọn giọng đọc tiếng Việt">
           <option value="" data-i18n="voiceDefault">Giọng mặc định (Hải Đăng)</option>
         </select>
         <button type="button" id="previewVoiceBtn" class="btn-primary" data-i18n="btnPreviewVoice">▶ Nghe thử</button>
         <button type="button" id="checkLocalBtn" class="btn-secondary" data-i18n-title="btnRefresh" title="Làm mới">↻</button>
+      </div>
+
+      <div id="dubInstallBox" class="install-box hidden">
+        <p class="install-desc" data-i18n="localMissingDesc">
+          Chưa cài công cụ giọng đọc. Nhấp để tải về (cài 1 lần duy nhất, tự kết nối ngay).
+        </p>
+        <div class="inline-row">
+          <a
+            id="downloadVoiceLink"
+            href="https://github.com/Zinit-mid/Sub-video/releases"
+            target="_blank"
+            rel="noopener"
+            class="btn-primary btn-download"
+            data-i18n="btnDownloadVoice"
+          >⬇ Tải công cụ giọng đọc</a>
+          <button type="button" id="retryLocalBtn" class="btn-secondary" data-i18n="btnRetryConnect">Thử lại</button>
+        </div>
       </div>
 
       <div id="quickTokenBox" class="quick-token hidden">

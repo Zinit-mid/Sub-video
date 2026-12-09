@@ -69,6 +69,57 @@ body {
   margin-left: auto;
 }
 
+.key-links-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 5px;
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid #334155;
+}
+
+.key-chip {
+  display: block;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: #0f172a;
+  border: 1px solid #334155;
+  color: #5eead4;
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.key-chip:hover {
+  border-color: #14b8a6;
+  background: #13253b;
+}
+
+.install-box {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 9px 10px;
+}
+
+.install-desc {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.btn-download {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+  display: inline-block;
+}
+
 .card {
   background: #1e293b;
   border: 1px solid #334155;
@@ -122,15 +173,17 @@ details[open] > .advanced-summary::after {
   font-size: 12.5px;
 }
 
+.section-head strong {
+  min-width: 0;
+}
+
 .badge {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
   background: #334155;
   color: #cbd5e1;
-  max-width: 175px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 

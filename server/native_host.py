@@ -106,7 +106,7 @@ def handle_command(msg: dict[str, Any]) -> dict[str, Any]:
         except Exception as exc:
             return {"ok": False, "error": f"Không khởi động được máy chủ giọng đọc: {exc}"}
 
-        deadline = time.monotonic() + 8.0
+        deadline = time.monotonic() + 12.0
         while time.monotonic() < deadline:
             if _is_port_open(LOCAL_HOST, cfg.port):
                 return {
