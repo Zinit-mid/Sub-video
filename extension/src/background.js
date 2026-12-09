@@ -87,6 +87,7 @@ const DEFAULT_SETTINGS = {
   apiProfiles: [],
   uiLang: "vi",
   targetLang: "vi",
+  translationStyle: "auto",
   bilingual: false,
   glossary: [],
   prefetchMode: "1m",
@@ -600,16 +601,64 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
   return lastError || { ok: false, status: 503, error: "Tất cả API dịch đều đang quá tải." };
 }
 
-async function computeGlossaryHash(glossary) {
+const PROMPT_VERSION = "v2";
+
+async function computeGlossaryHash(glossary, translationStyle = "auto") {
   const normalized = Array.from(
     new Set((glossary || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))
   ).sort();
-  const data = new TextEncoder().encode(normalized.join("|"));
+  const style = String(translationStyle || "auto").trim().toLowerCase();
+  const data = new TextEncoder().encode(`${PROMPT_VERSION}::${style}::${normalized.join("|")}`);
   const digest = await crypto.subtle.digest("SHA-256", data);
   return Array.from(new Uint8Array(digest))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")
     .slice(0, 12);
+}
+
+function buildSystemPrompt(targetLang, langMeta, translationStyle) {
+  if (targetLang === "vi") {
+    let styleDirective = "";
+    if (translationStyle === "movie") {
+      styleDirective =
+        "- Chế độ ưu tiên: PHIM / HỘI THOẠI ĐỜI THƯỜNG. Ưu tiên xưng hô giàu sắc thái như anh – em, anh – tôi, em – anh, cậu – tớ, ông – tôi, cháu – chú/bác, con – bố/mẹ (hoặc mày – tao khi cãi vã/quá thân). Tuyệt đối tránh dùng 'bạn' trong lời thoại nhân vật.\n";
+    } else if (translationStyle === "vlog") {
+      styleDirective =
+        "- Chế độ ưu tiên: VLOG / REVIEW / CHIA SẺ. Người nói xưng 'mình' (hoặc 'tôi'), gọi khán giả là 'mọi người', 'các bạn' hoặc 'anh em'; giọng gần gũi, đời thường.\n";
+    } else if (translationStyle === "formal") {
+      styleDirective =
+        "- Chế độ ưu tiên: HỌC THUẬT / TIN TỨC / THUYẾT TRÌNH. Dùng văn phong rõ ràng, lịch sự (tôi – quý vị / các bạn / anh chị), giữ chính xác thuật ngữ chuyên môn.\n";
+    } else {
+      styleDirective =
+        "- Chế độ TỰ ĐỘNG THEO NGỮ CẢNH: Dựa vào video_title, previous_context, upcoming_context và mạch thoại trong items để đoán đúng thể loại video và mối quan hệ giữa người nói – người nghe:\n" +
+        "  • Phim, drama, anime, tình cảm, hội thoại 2 người: dùng anh – em, anh – tôi, em – anh, cậu – tớ, mình – cậu, ông – tôi, cháu – chú/bác/cô, con – bố/mẹ, ta – ngươi (cổ trang) hoặc mày – tao (thân mật/căng thẳng).\n" +
+        "  • Phỏng vấn, podcast, talkshow: dùng anh/chị – em hoặc anh/chị – tôi tùy vai vế.\n" +
+        "  • Vlog, hướng dẫn, review một người nói trước ống kính: người nói xưng 'mình' (hoặc 'tôi'), gọi người xem là 'mọi người' / 'anh em' / 'các bạn'.\n" +
+        "  • Tin tức, bài giảng trang trọng: dùng tôi – quý vị / các bạn.\n";
+    }
+
+    return (
+      "Bạn là biên dịch viên phụ đề phim và video tiếng Việt chuyên nghiệp (phong cách tự nhiên như phụ đề rạp/streaming, nói như người Việt ngoài đời).\n" +
+      "QUY TẮC BẮT BUỘC:\n" +
+      "1. XƯNG HÔ TỰ NHIÊN — KHÔNG DỊCH MÁY 'BẠN – TÔI': Tránh tuyệt đối lối dịch máy móc luôn đổi 'you' thành 'bạn' và 'I' thành 'tôi'. Hãy giữ nhất quán cặp xưng hô xuyên suốt với previous_context.\n" +
+      styleDirective +
+      "2. LƯỢC CHỦ NGỮ TỰ NHIÊN: Khi ngữ cảnh đã rõ ai đang nói với ai, hãy lược đại từ thừa cho giống khẩu ngữ Việt (VD: 'Are you okay?' -> 'Em ổn không?' hoặc 'Ổn chứ?', KHÔNG dịch cứng 'Bạn có ổn không?'; 'I don't know' -> 'Em không biết' hoặc 'Chịu thôi').\n" +
+      "3. DỊCH THEO Ý & GỌN GÀNG: Truyền tải đúng cảm xúc, sắc thái câu gốc, không dịch sát từng chữ (word-for-word). Viết ngắn gọn vừa khung duration_sec (cố gắng không vượt quá max_length).\n" +
+      "4. Giữ nguyên các tên riêng và thuật ngữ nằm trong glossary_keep_original.\n" +
+      "5. Giữ đúng số lượng câu và đúng id trong items; không gộp hoặc bỏ sót câu nào.\n" +
+      '6. CHỈ trả về duy nhất một mảng JSON hợp lệ dạng [{"id": 1, "vi": "..."}], không giải thích, không markdown.'
+    );
+  }
+
+  return (
+    `You are a professional video subtitle localizer. Translate each subtitle line into natural, idiomatic, spoken ${langMeta.name} (${targetLang}) ` +
+    `that fits comfortably within duration_sec (aim not to exceed max_length).\n` +
+    "Rules:\n" +
+    "1. Use video_title, previous_context, and upcoming_context to keep register, pronouns, relationships, and terminology natural and consistent (avoid stiff textbook/literal phrasing).\n" +
+    "2. Keep proper nouns and terms in glossary_keep_original unchanged.\n" +
+    "3. Preserve exact item count and id; do not merge or skip items.\n" +
+    '4. Return ONLY a valid JSON array like [{"id": 1, "vi": "..."}] (always use the key name "vi" for the translated text), with no extra text or markdown.'
+  );
 }
 
 async function handleTranslate(payload) {
@@ -623,11 +672,14 @@ async function handleTranslate(payload) {
   const targetLang = TARGET_LANGUAGES[payload.target_lang]
     ? payload.target_lang
     : cfg.targetLang || "vi";
+  const translationStyle = ["auto", "movie", "vlog", "formal"].includes(payload.translation_style)
+    ? payload.translation_style
+    : cfg.translationStyle || "auto";
   const langMeta = TARGET_LANGUAGES[targetLang] || TARGET_LANGUAGES.vi;
   const cacheVideoKey = videoId === "__live__" ? "__live__" : `${videoId}__${targetLang}`;
 
   const glossary = Array.isArray(payload.glossary) ? payload.glossary : cfg.glossary;
-  const gHash = await computeGlossaryHash(glossary);
+  const gHash = await computeGlossaryHash(glossary, translationStyle);
 
   let cachedVideo = null;
   if (cacheVideoKey !== "__live__") {
@@ -661,21 +713,15 @@ async function handleTranslate(payload) {
       };
     });
 
-    const systemPrompt =
-      `You are a professional video subtitle translator. Translate each subtitle line into natural, concise ${langMeta.name} (${targetLang}) ` +
-      `so it fits comfortably within duration_sec (aim not to exceed max_length). ` +
-      "Rules:\n" +
-      "1. Use video_title and previous_translated_context to keep pronouns, tone, and terminology consistent.\n" +
-      "2. Keep proper nouns and terms in glossary_keep_original unchanged.\n" +
-      "3. Preserve exact item count and id; do not merge or skip items.\n" +
-      '4. Return ONLY a valid JSON array like [{"id": 1, "vi": "..."}] (always use the key name "vi" for the translated text), with no extra text or markdown.';
+    const systemPrompt = buildSystemPrompt(targetLang, langMeta, translationStyle);
 
     const userPayload = {
       video_title: String(payload.video_title || "").slice(0, 200),
       source_lang: String(payload.source_lang || "auto"),
       target_language: `${langMeta.name} (${targetLang})`,
       glossary_keep_original: glossary.map((g) => String(g).trim()).filter(Boolean).slice(0, 80),
-      previous_translated_context: (payload.context || []).slice(-5),
+      previous_context: (payload.context || []).slice(-8),
+      upcoming_context: (payload.upcoming_context || []).slice(0, 4),
       items: promptItems,
     };
 
@@ -1034,15 +1080,23 @@ async function startWhisperForTab(tab) {
     };
   }
 
-  // Kiểm tra máy chủ cục bộ + faster-whisper trước khi thu âm
+  // Kiểm tra máy chủ cục bộ + tự cài faster-whisper nếu chưa có
   const health = await callLocalServer("/health");
-  if (!health.ok) return health;
-  const wh = (health.data && health.data.whisper) || {};
-  if (!wh.installed) {
+  if (!health.ok) {
     return {
       ok: false,
-      error: "Chưa cài faster-whisper trên máy chủ cục bộ. Chạy `pip install faster-whisper` trong .venv rồi khởi động lại máy chủ.",
+      error: "Cần cài công cụ giọng đọc SubVideo Voice (nút Tải bên dưới) để dùng Nghe tiếng (Whisper).",
     };
+  }
+  const wh = (health.data && health.data.whisper) || {};
+  if (!wh.installed) {
+    const inst = await callLocalServer("/asr/install", { method: "POST" });
+    if (!inst.ok) {
+      return {
+        ok: false,
+        error: inst.error || "Không tự cài được Whisper. Hãy thử tải lại bộ cài SubVideo Voice mới nhất.",
+      };
+    }
   }
 
   // Đảm bảo overlay đã gắn trên trang (YouTube đã có sẵn; trang khác thì tiêm generic)
@@ -1208,6 +1262,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             next.dubbingEnabled = false;
           }
         }
+        if (typeof msg.translationStyle === "string" && ["auto", "movie", "vlog", "formal"].includes(msg.translationStyle)) {
+          next.translationStyle = msg.translationStyle;
+        }
         if (typeof msg.bilingual === "boolean") next.bilingual = msg.bilingual;
         if (Array.isArray(msg.glossary)) {
           next.glossary = msg.glossary.map((s) => String(s).trim()).filter(Boolean);
@@ -1302,10 +1359,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "SUBVIDEO_GET_CACHE": {
+        const cfg = await getSettings();
         const videoId = String(msg.videoId || "");
-        const targetLang = TARGET_LANGUAGES[msg.targetLang] ? msg.targetLang : "vi";
+        const targetLang = TARGET_LANGUAGES[msg.targetLang] ? msg.targetLang : cfg.targetLang || "vi";
         const cacheKey = `${videoId}__${targetLang}`;
-        const gHash = String(msg.glossaryHash || "");
+        const gHash = await computeGlossaryHash(cfg.glossary, cfg.translationStyle);
         try {
           const data = await idbGetVideo(cacheKey);
           if (!data || !data.segments) {
@@ -1314,7 +1372,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           }
           const filtered = {};
           for (const [k, seg] of Object.entries(data.segments)) {
-            if (data.isNativeVi || !gHash || seg.glossaryHash === gHash) filtered[k] = seg;
+            if (data.isNativeVi || seg.glossaryHash === gHash) filtered[k] = seg;
           }
           sendResponse({
             ok: true,

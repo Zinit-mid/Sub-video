@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import gc
+import importlib
 import importlib.util
 import io
+import os
+import subprocess
+import sys
 import threading
 import time
 import wave
@@ -46,6 +50,7 @@ class WhisperEngine:
         self._lock = threading.Lock()
         self._model: Any = None
         self._loading = False
+        self._installing = False
         self._error: str | None = None
         self._active_device = ""
         self._last_used_ts: float = 0.0
@@ -73,11 +78,54 @@ class WhisperEngine:
     def is_installed(self) -> bool:
         return importlib.util.find_spec("faster_whisper") is not None
 
+    def install_package(self) -> dict[str, Any]:
+        """Tự động cài gói faster-whisper (MIT) vào chính môi trường Python hiện tại mà không cần khởi động lại."""
+        if self.is_installed():
+            return {"ok": True, "installed": True, "already_installed": True}
+
+        with self._lock:
+            if self.is_installed():
+                return {"ok": True, "installed": True, "already_installed": True}
+            self._installing = True
+            self._error = None
+            try:
+                kwargs: dict[str, Any] = {
+                    "stdout": subprocess.PIPE,
+                    "stderr": subprocess.PIPE,
+                    "text": True,
+                    "timeout": 240,
+                }
+                if os.name == "nt":
+                    kwargs["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+                print("[Whisper] Đang tự động cài faster-whisper...")
+                proc = subprocess.run(
+                    [sys.executable, "-m", "pip", "install", "--quiet", "faster-whisper"],
+                    **kwargs,
+                )
+                importlib.invalidate_caches()
+                if proc.returncode != 0 or not self.is_installed():
+                    err_tail = (proc.stderr or proc.stdout or "").strip()[-240:]
+                    self._error = f"Không tự cài được faster-whisper: {err_tail or 'lỗi pip'}"
+                    raise ASRError(self._error, status_code=500)
+
+                print("[Whisper] Đã cài xong faster-whisper (sẵn sàng dùng ngay không cần khởi động lại).")
+                return {"ok": True, "installed": True, "already_installed": False}
+            except ASRError:
+                raise
+            except Exception as exc:
+                self._error = f"Không tự cài được faster-whisper: {exc}"
+                raise ASRError(self._error, status_code=500) from exc
+            finally:
+                self._installing = False
+
     def status(self) -> dict[str, Any]:
         installed = self.is_installed()
         ready = self._model is not None
-        if not installed:
-            note = "Chưa cài faster-whisper (tùy chọn, chỉ cần khi xem video không có phụ đề: pip install faster-whisper)."
+        if self._installing:
+            note = "Đang tự cài gói faster-whisper..."
+        elif not installed:
+            note = "Chưa cài faster-whisper (sẽ tự cài khi bấm Nghe tiếng)."
         elif self._error:
             note = self._error
         elif self._loading:
@@ -89,6 +137,7 @@ class WhisperEngine:
 
         return {
             "installed": installed,
+            "installing": self._installing,
             "loading": self._loading,
             "ready": ready,
             "model": self._settings.whisper_model,

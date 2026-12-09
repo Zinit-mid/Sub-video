@@ -281,9 +281,15 @@
         }
         batch.forEach((b) => inFlightKeys.add(b.sentence.key));
         const ctx = [];
-        for (let i = Math.max(0, batch[0].index - 4); i < batch[0].index; i += 1) {
-          const vi = translations.get(sentences[i].key);
-          if (vi) ctx.push(vi);
+        for (let i = Math.max(0, batch[0].index - 8); i < batch[0].index; i += 1) {
+          const s = sentences[i];
+          const vi = translations.get(s.key);
+          ctx.push(vi ? { orig: s.text, trans: vi } : { orig: s.text });
+        }
+        const upcoming = [];
+        const lastIdx = batch[batch.length - 1].index;
+        for (let i = lastIdx + 1; i < Math.min(sentences.length, lastIdx + 5); i += 1) {
+          upcoming.push(sentences[i].text);
         }
 
         const resp = await sendRuntimeMessage({
@@ -293,8 +299,10 @@
             video_title: document.title || window.location.hostname,
             source_lang: sourceLang,
             target_lang: settings.targetLang || "vi",
+            translation_style: settings.translationStyle || "auto",
             glossary: settings.glossary || [],
             context: ctx,
+            upcoming_context: upcoming,
             items: batch.map((b) => ({
               id: b.sentence.id,
               key: b.sentence.key,

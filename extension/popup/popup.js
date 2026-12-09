@@ -33,6 +33,7 @@ const localDetail = document.getElementById("localDetail");
 const advancedForm = document.getElementById("advancedForm");
 const profilesListEl = document.getElementById("profilesList");
 const addProfileBtn = document.getElementById("addProfileBtn");
+const translationStyleSelect = document.getElementById("translationStyle");
 const prefetchModeSelect = document.getElementById("prefetchMode");
 const glossaryInput = document.getElementById("glossary");
 const serverPortInput = document.getElementById("serverPort");
@@ -567,6 +568,7 @@ advancedForm.addEventListener("submit", async (e) => {
   const saved = await sendMsg({
     type: "SUBVIDEO_SAVE_SETTINGS",
     apiProfiles: profiles,
+    translationStyle: translationStyleSelect.value,
     prefetchMode: prefetchModeSelect.value,
     glossary,
     serverPort: parseInt(serverPortInput.value, 10) || 18765,
@@ -587,6 +589,10 @@ advancedForm.addEventListener("submit", async (e) => {
     }, 2500);
   }
   saveAdvBtn.disabled = false;
+});
+
+translationStyleSelect.addEventListener("change", async () => {
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", translationStyle: translationStyleSelect.value });
 });
 
 copyExtIdBtn.addEventListener("click", async () => {
@@ -628,6 +634,7 @@ async function loadInitial() {
     : [makeNewProfile("gemini")];
   syncQuickKeyFromPrimary();
 
+  translationStyleSelect.value = s.translationStyle || "auto";
   prefetchModeSelect.value = s.prefetchMode || "1m";
   glossaryInput.value = (s.glossary || []).join("\n");
 

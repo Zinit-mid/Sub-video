@@ -144,6 +144,16 @@
       <div id="profilesList" class="profiles-list"></div>
 
       <label class="field">
+        <span data-i18n="styleLabel">Phong cách dịch &amp; xưng hô</span>
+        <select id="translationStyle">
+          <option value="auto" data-i18n="styleAuto">Tự động theo ngữ cảnh (tự nhiên, tránh "bạn/tôi")</option>
+          <option value="movie" data-i18n="styleMovie">Phim / Hội thoại (anh–em, anh–tôi, cậu–tớ)</option>
+          <option value="vlog" data-i18n="styleVlog">Vlog / Chia sẻ (mình – mọi người / anh em)</option>
+          <option value="formal" data-i18n="styleFormal">Học thuật / Tin tức (tôi – quý vị / các bạn)</option>
+        </select>
+      </label>
+
+      <label class="field">
         <span data-i18n="prefetchLabel">Chế độ dịch trước</span>
         <select id="prefetchMode">
           <option value="1m" data-i18n="prefetch1m">1 phút (tiết kiệm, mặc định)</option>

@@ -642,11 +642,20 @@
 
   function getContextBeforeIndex(firstIndex) {
     const ctx = [];
-    for (let i = Math.max(0, firstIndex - 5); i < firstIndex; i += 1) {
-      const vi = translations.get(sentences[i].key);
-      if (vi) ctx.push(vi);
+    for (let i = Math.max(0, firstIndex - 8); i < firstIndex; i += 1) {
+      const s = sentences[i];
+      const vi = translations.get(s.key);
+      ctx.push(vi ? { orig: s.text, trans: vi } : { orig: s.text });
     }
-    return ctx.slice(-4);
+    return ctx;
+  }
+
+  function getContextAfterIndex(lastIndex) {
+    const upcoming = [];
+    for (let i = lastIndex + 1; i < Math.min(sentences.length, lastIndex + 5); i += 1) {
+      upcoming.push(sentences[i].text);
+    }
+    return upcoming;
   }
 
   function sleepMs(ms) {
@@ -683,6 +692,7 @@
         }
 
         const context = getContextBeforeIndex(batch[0].index);
+        const upcomingContext = getContextAfterIndex(batch[batch.length - 1].index);
         const resp = await sendRuntimeMessage({
           type: "SUBVIDEO_TRANSLATE",
           payload: {
@@ -690,8 +700,10 @@
             video_title: currentTitle || document.title.replace(/\s*-\s*YouTube$/, ""),
             source_lang: (selectedTrack && selectedTrack.languageCode) || "auto",
             target_lang: settings.targetLang || "vi",
+            translation_style: settings.translationStyle || "auto",
             glossary: settings.glossary || [],
             context,
+            upcoming_context: upcomingContext,
             items: batch.map((b) => ({
               id: b.sentence.id,
               key: b.sentence.key,
@@ -973,6 +985,10 @@
     }
     if (changes.glossary) {
       settings.glossary = Array.isArray(changes.glossary.newValue) ? changes.glossary.newValue : [];
+      glossaryChanged = true;
+    }
+    if (changes.translationStyle) {
+      settings.translationStyle = String(changes.translationStyle.newValue || "auto");
       glossaryChanged = true;
     }
     if (changes.prefetchMode) {

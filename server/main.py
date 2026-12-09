@@ -202,6 +202,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         )
 
+    @app.post("/asr/install")
+    async def install_asr() -> JSONResponse:
+        try:
+            result = await asyncio.to_thread(asr_engine.install_package)
+            return JSONResponse(content=result)
+        except ASRError as exc:
+            return JSONResponse(status_code=exc.status_code, content={"error": str(exc)})
+
     @app.post("/asr")
     async def transcribe_asr(
         request: Request,

@@ -41,8 +41,8 @@ if not exist ".venv\Scripts\python.exe" (
 set "PY=.venv\Scripts\python.exe"
 set "PIP=.venv\Scripts\pip.exe"
 
-echo [2/4] Dang cai may chu cuc bo va giong doc VieNeu-TTS (ban gon nhe, chay duoc moi may Windows)...
-"%PIP%" install --upgrade --quiet fastapi uvicorn pydantic numpy vieneu
+echo [2/4] Dang cai may chu cuc bo, giong doc VieNeu-TTS va Whisper nghe tieng (ban gon nhe)...
+"%PIP%" install --upgrade --quiet fastapi uvicorn pydantic numpy vieneu faster-whisper
 if errorlevel 1 (
     echo [LOI] Cai dat goi Python that bai. Hay kiem tra ket noi mang va thu lai.
     pause

@@ -33,13 +33,8 @@ if %errorlevel%==0 (
 )
 
 echo.
-set /p INST_W="Ban co muon cai them faster-whisper cho video KHONG co phu de? (Y/N): "
-if /I "%INST_W%"=="Y" (
-    echo [3/3] Dang cai faster-whisper (MIT)...
-    "%PIP%" install faster-whisper
-) else (
-    echo [3/3] Bo qua faster-whisper (co the cai sau bang: .venv\Scripts\pip install faster-whisper).
-)
+echo [3/4] Dang cai faster-whisper (MIT, ho tro video khong co phu de)...
+"%PIP%" install --quiet faster-whisper
 
 echo.
 echo [4/4] Dang tu dong lien ket voi Chrome/Edge (khong can copy Token)...
