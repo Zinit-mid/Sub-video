@@ -2,130 +2,167 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <title>SubVideo Việt</title>
+  <title>SubVideo</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="header">
-    <h1>SubVideo Việt</h1>
-    <span class="tag">v0.3</span>
+    <div class="brand">
+      <h1>SubVideo</h1>
+      <span class="subtitle" data-i18n="appSubtitle">Phụ đề &amp; Lồng tiếng</span>
+    </div>
+    <div class="header-right">
+      <select id="uiLang" class="ui-lang-select" data-i18n-title="uiLangTitle" title="Ngôn ngữ hiển thị tiện ích">
+        <option value="vi">VI · Tiếng Việt</option>
+        <option value="en">EN · English</option>
+        <option value="ja">JA · 日本語</option>
+        <option value="ko">KO · 한국어</option>
+        <option value="zh">ZH · 中文</option>
+        <option value="fr">FR · Français</option>
+        <option value="de">DE · Deutsch</option>
+        <option value="es">ES · Español</option>
+        <option value="th">TH · ภาษาไทย</option>
+      </select>
+    </div>
   </header>
 
-  <nav class="tabs">
-    <button type="button" class="tab-btn active" data-tab="tabSub">Dịch phụ đề</button>
-    <button type="button" class="tab-btn" data-tab="tabDub">Lồng tiếng &amp; Trang khác</button>
-  </nav>
+  <!-- 1. ĐIỀU KHIỂN NHANH (AI CŨNG DÙNG ĐƯỢC NGAY) -->
+  <section class="card">
+    <label class="field">
+      <span data-i18n="targetLangLabel">Dịch sang ngôn ngữ</span>
+      <select id="targetLang">
+        <option value="vi">Tiếng Việt</option>
+        <option value="en">English</option>
+        <option value="ja">日本語</option>
+        <option value="ko">한국어</option>
+        <option value="zh">中文 (简体)</option>
+        <option value="fr">Français</option>
+        <option value="de">Deutsch</option>
+        <option value="es">Español</option>
+        <option value="th">ภาษาไทย</option>
+      </select>
+    </label>
 
-  <!-- TAB 1: DỊCH PHỤ ĐỀ (ĐỘC LẬP 100% TRONG CHROME, HỖ TRỢ NHIỀU API DỰ PHÒNG) -->
-  <div id="tabSub" class="tab-panel active">
-    <section class="card">
-      <div class="row-between">
-        <strong>API dịch</strong>
-        <span id="apiStatus" class="badge">Chưa kiểm tra</span>
+    <label class="switch-row">
+      <span data-i18n="bilingualLabel">Phụ đề song ngữ (hiện cả gốc + dịch)</span>
+      <input type="checkbox" id="bilingualToggle" />
+    </label>
+
+    <div class="quick-actions">
+      <button type="button" id="activateSiteBtn" class="btn-secondary" data-i18n="btnTranslateSite">
+        Dịch trang web này
+      </button>
+      <button type="button" id="whisperBtn" class="btn-secondary" data-i18n="btnWhisperStart">
+        Nghe tiếng (Whisper)
+      </button>
+    </div>
+    <p id="pageActionMsg" class="hint-info hidden"></p>
+  </section>
+
+  <!-- 2. API DỊCH ĐƠN GIẢN -->
+  <section class="card">
+    <div class="row-between section-head">
+      <strong data-i18n="apiSectionTitle">API dịch (chạy thẳng trong Chrome)</strong>
+      <span id="apiStatus" class="badge" data-i18n="badgeUnchecked">Chưa kiểm tra</span>
+    </div>
+
+    <div class="inline-row">
+      <input type="password" id="quickApiKey" data-i18n-placeholder="quickKeyPlaceholder" placeholder="Dán API key Gemini / Groq / Claude..." autocomplete="off" />
+      <button type="button" id="quickSaveBtn" class="btn-primary" data-i18n="btnSave">Lưu</button>
+    </div>
+    <div class="row-between api-foot">
+      <span id="quickSaveMsg" class="save-msg hidden"></span>
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="btn-link" data-i18n="getFreeKey">Lấy key miễn phí ↗</a>
+    </div>
+    <p id="statusDetail" class="hint hidden"></p>
+  </section>
+
+  <!-- 3. LỒNG TIẾNG TIẾNG VIỆT (VIENEU-TTS) -->
+  <section class="card" id="dubCard">
+    <div class="row-between section-head">
+      <strong data-i18n="dubSectionTitle">Lồng tiếng Tiếng Việt</strong>
+      <span id="stVieneu" class="badge">...</span>
+    </div>
+
+    <p id="dubLangNote" class="subnote hidden" data-i18n="dubOnlyViNote">
+      Lồng tiếng hiện chỉ hỗ trợ khi dịch sang Tiếng Việt.
+    </p>
+
+    <div id="dubControls">
+      <div class="inline-row">
+        <select id="vieneuVoice" data-i18n-title="voiceSelectTitle" title="Chọn giọng đọc tiếng Việt">
+          <option value="" data-i18n="voiceDefault">Giọng mặc định (Hải Đăng)</option>
+        </select>
+        <button type="button" id="checkLocalBtn" class="btn-secondary" data-i18n="btnRefresh">Làm mới</button>
       </div>
-      <p id="statusDetail" class="hint hidden"></p>
-      <p class="subnote">Nhập nhiều API/model theo thứ tự ưu tiên — khi 1 API quá tải (429/503), tiện ích tự chuyển sang API tiếp theo.</p>
-    </section>
 
-    <form id="settingsForm" class="card">
+      <div id="quickTokenBox" class="quick-token hidden">
+        <div class="inline-row" style="margin-top: 8px;">
+          <input type="password" id="quickServerToken" data-i18n-placeholder="tokenPlaceholder" placeholder="Dán Token từ máy chủ giọng đọc..." autocomplete="off" />
+          <button type="button" id="quickTokenBtn" class="btn-primary" data-i18n="btnConnect">Kết nối</button>
+        </div>
+      </div>
+      <p id="localDetail" class="hint hidden"></p>
+    </div>
+  </section>
+
+  <!-- 4. CÀI ĐẶT NÂNG CAO (THU GỌN MẶC ĐỊNH) -->
+  <details class="card advanced-card" id="advancedDetails">
+    <summary class="advanced-summary" data-i18n="advancedSummary">Cài đặt nâng cao</summary>
+
+    <form id="advancedForm" class="advanced-body">
       <div class="row-between section-head">
-        <strong>Danh sách API (ưu tiên từ trên xuống)</strong>
-        <button type="button" id="addProfileBtn" class="btn-link">+ Thêm API</button>
+        <strong data-i18n="multiApiTitle">Nhiều API dự phòng (tự chuyển khi quá tải)</strong>
+        <button type="button" id="addProfileBtn" class="btn-link" data-i18n="btnAddApi">+ Thêm API</button>
       </div>
-
       <div id="profilesList" class="profiles-list"></div>
 
       <label class="field">
-        <span>Chế độ dịch trước</span>
+        <span data-i18n="prefetchLabel">Chế độ dịch trước</span>
         <select id="prefetchMode">
-          <option value="1m">1 phút (tiết kiệm, mặc định)</option>
-          <option value="5m">5 phút (tua mượt hơn)</option>
-          <option value="full">Cả video (dịch chạy nền đến hết phim)</option>
+          <option value="1m" data-i18n="prefetch1m">1 phút (tiết kiệm, mặc định)</option>
+          <option value="5m" data-i18n="prefetch5m">5 phút (tua mượt hơn)</option>
+          <option value="full" data-i18n="prefetchFull">Cả video (dịch chạy nền đến hết phim)</option>
         </select>
       </label>
 
       <label class="field">
-        <span>Tên riêng &amp; thuật ngữ giữ nguyên (mỗi dòng 1 từ)</span>
+        <span data-i18n="glossaryLabel">Tên riêng &amp; thuật ngữ giữ nguyên (mỗi dòng 1 từ)</span>
         <textarea id="glossary" rows="2" placeholder="Chrome, Manifest V3, Python, VRAM"></textarea>
-      </label>
-
-      <div class="actions">
-        <button type="submit" class="btn-primary" id="saveBtn">Lưu &amp; Kiểm tra tất cả</button>
-        <span id="saveMsg" class="save-msg"></span>
-      </div>
-    </form>
-
-    <section class="card footer-card">
-      <div class="row-between">
-        <span id="cacheInfo" class="muted">Đã lưu cache: 0 video</span>
-        <button type="button" id="clearCacheBtn" class="btn-link">Xóa cache</button>
-      </div>
-    </section>
-  </div>
-
-  <!-- TAB 2: LỒNG TIẾNG VIENEU-TTS, TRANG WEB KHÁC & WHISPER -->
-  <div id="tabDub" class="tab-panel">
-    <section class="card">
-      <strong>Trang web khác &amp; Video không có phụ đề</strong>
-      <p class="subnote">Hỗ trợ Coursera, Udemy, TED, Vimeo, HTML5 (tự chặn Netflix &amp; trang DRM).</p>
-      <div class="stack-btns">
-        <button type="button" id="activateSiteBtn" class="btn-secondary full">
-          Bật phụ đề trên trang web này
-        </button>
-        <button type="button" id="whisperBtn" class="btn-secondary full">
-          Bật Whisper (video không có phụ đề)
-        </button>
-      </div>
-      <p id="pageActionMsg" class="hint-info hidden"></p>
-    </section>
-
-    <section class="card">
-      <div class="row-between">
-        <strong>Máy chủ cục bộ (127.0.0.1)</strong>
-        <button type="button" id="checkLocalBtn" class="btn-link">Kiểm tra</button>
-      </div>
-      <ul class="status-list">
-        <li><span>Máy chủ</span><span id="stLocal" class="badge">...</span></li>
-        <li><span>VieNeu-TTS</span><span id="stVieneu" class="badge">...</span></li>
-        <li><span>Whisper (tùy chọn)</span><span id="stWhisper" class="badge">...</span></li>
-      </ul>
-      <p id="localDetail" class="hint hidden"></p>
-    </section>
-
-    <form id="localForm" class="card footer-card">
-      <label class="field">
-        <span>Extension ID (dán vào <code>ALLOWED_EXTENSION_ID</code> nếu muốn khóa chặt)</span>
-        <div class="inline-row">
-          <input type="text" id="extId" readonly />
-          <button type="button" id="copyExtId" class="btn-secondary">Chép</button>
-        </div>
       </label>
 
       <div class="grid-2">
         <label class="field">
-          <span>Cổng máy chủ</span>
+          <span data-i18n="serverPortLabel">Cổng máy chủ</span>
           <input type="number" id="serverPort" min="1024" max="65535" value="18765" />
         </label>
         <label class="field">
-          <span>Giọng VieNeu-TTS</span>
-          <select id="vieneuVoice">
-            <option value="">Mặc định máy chủ</option>
-          </select>
+          <span data-i18n="extIdLabel">Extension ID</span>
+          <div class="inline-row">
+            <input type="text" id="extId" readonly />
+            <button type="button" id="copyExtId" class="btn-secondary" data-i18n="btnCopy">Chép</button>
+          </div>
         </label>
       </div>
 
       <label class="field">
-        <span>Token bảo mật (<code>X-SubVideo-Token</code> từ run_server.bat)</span>
-        <input type="password" id="serverToken" placeholder="Dán token khi dùng Lồng tiếng / Whisper" autocomplete="off" />
+        <span data-i18n="serverTokenLabel">Token máy chủ cục bộ</span>
+        <input type="password" id="serverToken" data-i18n-placeholder="serverTokenPlaceholder" placeholder="Token máy chủ 127.0.0.1" autocomplete="off" />
       </label>
 
       <div class="actions">
-        <button type="submit" class="btn-primary">Lưu máy chủ</button>
-        <span id="localSaveMsg" class="save-msg"></span>
+        <button type="submit" class="btn-primary" id="saveAdvBtn" data-i18n="btnSaveAll">Lưu &amp; Kiểm tra tất cả</button>
+        <span id="advSaveMsg" class="save-msg"></span>
+      </div>
+
+      <div class="row-between cache-row">
+        <span id="cacheInfo" class="muted">Đã lưu cache: 0 video</span>
+        <button type="button" id="clearCacheBtn" class="btn-link" data-i18n="btnClearCache">Xóa cache</button>
       </div>
     </form>
-  </div>
+  </details>
 
+  <script src="../src/i18n.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

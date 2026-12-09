@@ -1,5 +1,6 @@
-// Giao diện tối giản trên trình phát (YouTube & video HTML5 trang khác):
-// nút bật/tắt phụ đề (VI), nút bật/tắt lồng tiếng (🔊), bảng chỉnh nhanh (⚙), phụ đề và thông báo.
+// Giao diện trực quan trên trình phát (YouTube & video HTML5 trang khác):
+// nút bật/tắt phụ đề (theo mã ngôn ngữ đích), nút bật/tắt lồng tiếng (ĐỌC),
+// bảng chỉnh nhanh (⚙: song ngữ, âm lượng, giảm tiếng gốc, tốc độ, độ lệch) và hộp phụ đề song ngữ.
 
 window.SubVideoOverlay = (() => {
   const ROOT_ID = "sv-overlay-root";
@@ -13,10 +14,13 @@ window.SubVideoOverlay = (() => {
     onToggleSub: null,
     onToggleDub: null,
     onTuningChange: null,
+    onBilingualChange: null,
   };
 
   let containerEl = null;
   let rootEl = null;
+  let subBoxEl = null;
+  let origEl = null;
   let textEl = null;
   let statusEl = null;
   let tunePanelEl = null;
@@ -25,12 +29,22 @@ window.SubVideoOverlay = (() => {
   let tuneBtn = null;
   let statusTimer = null;
   let isYouTubeMode = true;
+  let currentLangCode = "vi";
+  let currentUiLang = "vi";
+
+  function tr(key) {
+    if (window.SubVideoI18n && typeof window.SubVideoI18n.t === "function") {
+      return window.SubVideoI18n.t(currentUiLang, key);
+    }
+    return key;
+  }
 
   let currentTuning = {
     dubVolume: 1.0,
     duckRatio: 0.2,
     baseSpeed: 1.0,
     offsetMs: 0,
+    bilingual: false,
   };
 
   function buildTunePanel() {
@@ -38,28 +52,40 @@ window.SubVideoOverlay = (() => {
     panel.className = "sv-tune-panel sv-hidden";
     panel.addEventListener("click", (e) => e.stopPropagation());
     panel.innerHTML = `
-      <div class="sv-tune-title">Chỉnh lồng tiếng</div>
+      <div class="sv-tune-title" data-sv-i18n="ovTuneTitle">${tr("ovTuneTitle")}</div>
+      <label class="sv-tune-check">
+        <input type="checkbox" data-key="bilingual" />
+        <span data-sv-i18n="ovBilingual">${tr("ovBilingual")}</span>
+      </label>
       <label class="sv-tune-row">
-        <span>Âm lượng giọng đọc</span>
+        <span data-sv-i18n="ovDubVolume">${tr("ovDubVolume")}</span>
         <strong data-val="dubVolume">100%</strong>
         <input type="range" data-key="dubVolume" min="0" max="100" step="5" value="100" />
       </label>
       <label class="sv-tune-row">
-        <span>Tiếng gốc khi đọc</span>
+        <span data-sv-i18n="ovDuckRatio">${tr("ovDuckRatio")}</span>
         <strong data-val="duckRatio">20%</strong>
         <input type="range" data-key="duckRatio" min="0" max="100" step="5" value="20" />
       </label>
       <label class="sv-tune-row">
-        <span>Tốc độ giọng cơ sở</span>
+        <span data-sv-i18n="ovBaseSpeed">${tr("ovBaseSpeed")}</span>
         <strong data-val="baseSpeed">1.00x</strong>
         <input type="range" data-key="baseSpeed" min="80" max="130" step="5" value="100" />
       </label>
       <label class="sv-tune-row">
-        <span>Độ lệch thời gian</span>
+        <span data-sv-i18n="ovOffsetMs">${tr("ovOffsetMs")}</span>
         <strong data-val="offsetMs">0 ms</strong>
         <input type="range" data-key="offsetMs" min="-1000" max="1000" step="100" value="0" />
       </label>
     `;
+
+    const biCheck = panel.querySelector('input[data-key="bilingual"]');
+    if (biCheck) {
+      biCheck.addEventListener("change", () => {
+        currentTuning.bilingual = Boolean(biCheck.checked);
+        if (callbacks.onBilingualChange) callbacks.onBilingualChange(currentTuning.bilingual);
+      });
+    }
 
     panel.querySelectorAll("input[type='range']").forEach((input) => {
       input.addEventListener("input", () => {
@@ -77,8 +103,36 @@ window.SubVideoOverlay = (() => {
     return panel;
   }
 
+  function applyOverlayLanguage() {
+    if (tunePanelEl) {
+      tunePanelEl.querySelectorAll("[data-sv-i18n]").forEach((el) => {
+        el.textContent = tr(el.dataset.svI18n);
+      });
+    }
+    if (subBtn) {
+      const subTitle = tr("ovSubTitle");
+      subBtn.title = subTitle;
+      subBtn.setAttribute("aria-label", subTitle);
+    }
+    if (dubBtn) {
+      const dubTitle = tr("ovDubTitle");
+      dubBtn.title = dubTitle;
+      dubBtn.setAttribute("aria-label", dubTitle);
+      const pill = dubBtn.querySelector(".sv-btn-dub");
+      if (pill) pill.textContent = tr("ovDubBtn");
+    }
+    if (tuneBtn) {
+      const tuneTitle = tr("ovTuneBtnTitle");
+      tuneBtn.title = tuneTitle;
+      tuneBtn.setAttribute("aria-label", tuneTitle);
+    }
+  }
+
   function syncTuneInputs() {
     if (!tunePanelEl) return;
+    const biCheck = tunePanelEl.querySelector('input[data-key="bilingual"]');
+    if (biCheck) biCheck.checked = Boolean(currentTuning.bilingual);
+
     const setPair = (key, inputVal, labelText) => {
       const inp = tunePanelEl.querySelector(`input[data-key="${key}"]`);
       const lbl = tunePanelEl.querySelector(`strong[data-val="${key}"]`);
@@ -113,6 +167,12 @@ window.SubVideoOverlay = (() => {
     return btn;
   }
 
+  function updateSubButtonLabel() {
+    if (!subBtn) return;
+    const pill = subBtn.querySelector(".sv-btn-pill");
+    if (pill) pill.textContent = String(currentLangCode || "vi").toUpperCase();
+  }
+
   function ensureMounted(opts = {}) {
     if (typeof opts === "function") {
       callbacks.onToggleSub = opts;
@@ -120,6 +180,7 @@ window.SubVideoOverlay = (() => {
       if (typeof opts.onToggleSub === "function") callbacks.onToggleSub = opts.onToggleSub;
       if (typeof opts.onToggleDub === "function") callbacks.onToggleDub = opts.onToggleDub;
       if (typeof opts.onTuningChange === "function") callbacks.onTuningChange = opts.onTuningChange;
+      if (typeof opts.onBilingualChange === "function") callbacks.onBilingualChange = opts.onBilingualChange;
     }
 
     const ytPlayer = document.querySelector(".html5-video-player");
@@ -148,12 +209,21 @@ window.SubVideoOverlay = (() => {
       statusEl = document.createElement("div");
       statusEl.className = "sv-status sv-hidden";
 
+      subBoxEl = document.createElement("div");
+      subBoxEl.className = "sv-subtitle-box sv-hidden";
+
+      origEl = document.createElement("div");
+      origEl.className = "sv-subtitle-orig sv-hidden";
+
       textEl = document.createElement("div");
-      textEl.className = "sv-subtitle-line sv-hidden";
+      textEl.className = "sv-subtitle-line";
+
+      subBoxEl.appendChild(origEl);
+      subBoxEl.appendChild(textEl);
 
       rootEl.appendChild(tunePanelEl);
       rootEl.appendChild(statusEl);
-      rootEl.appendChild(textEl);
+      rootEl.appendChild(subBoxEl);
       containerEl.appendChild(rootEl);
       syncTuneInputs();
     }
@@ -168,22 +238,22 @@ window.SubVideoOverlay = (() => {
 
         subBtn = createButton(
           BTN_SUB_ID,
-          '<span class="sv-btn-pill">VI</span>',
-          "Bật/tắt phụ đề tiếng Việt (SubVideo)",
+          `<span class="sv-btn-pill">${String(currentLangCode || "vi").toUpperCase()}</span>`,
+          tr("ovSubTitle"),
           () => callbacks.onToggleSub && callbacks.onToggleSub(),
           true
         );
         dubBtn = createButton(
           BTN_DUB_ID,
-          '<span class="sv-btn-pill sv-btn-dub">ĐỌC</span>',
-          "Bật/tắt lồng tiếng VieNeu-TTS cục bộ",
+          `<span class="sv-btn-pill sv-btn-dub">${tr("ovDubBtn")}</span>`,
+          tr("ovDubTitle"),
           () => callbacks.onToggleDub && callbacks.onToggleDub(),
           true
         );
         tuneBtn = createButton(
           BTN_TUNE_ID,
           '<span class="sv-btn-pill sv-btn-gear">⚙</span>',
-          "Chỉnh âm lượng, tốc độ và độ lệch lồng tiếng",
+          tr("ovTuneBtnTitle"),
           toggleTunePanel,
           true
         );
@@ -192,6 +262,7 @@ window.SubVideoOverlay = (() => {
         controls.insertBefore(subBtn, anchor);
         controls.insertBefore(dubBtn, anchor);
         controls.insertBefore(tuneBtn, anchor);
+        dubBtn.classList.toggle("sv-hidden", currentLangCode !== "vi");
       }
     } else {
       let bar = containerEl.querySelector(`#${FLOAT_BAR_ID}`);
@@ -202,22 +273,22 @@ window.SubVideoOverlay = (() => {
 
         subBtn = createButton(
           BTN_SUB_ID,
-          '<span class="sv-btn-pill">VI</span>',
-          "Bật/tắt phụ đề tiếng Việt",
+          `<span class="sv-btn-pill">${String(currentLangCode || "vi").toUpperCase()}</span>`,
+          tr("ovSubTitle"),
           () => callbacks.onToggleSub && callbacks.onToggleSub(),
           false
         );
         dubBtn = createButton(
           BTN_DUB_ID,
-          '<span class="sv-btn-pill sv-btn-dub">ĐỌC</span>',
-          "Bật/tắt lồng tiếng VieNeu-TTS cục bộ",
+          `<span class="sv-btn-pill sv-btn-dub">${tr("ovDubBtn")}</span>`,
+          tr("ovDubTitle"),
           () => callbacks.onToggleDub && callbacks.onToggleDub(),
           false
         );
         tuneBtn = createButton(
           BTN_TUNE_ID,
           '<span class="sv-btn-pill sv-btn-gear">⚙</span>',
-          "Chỉnh âm lượng, tốc độ và độ lệch lồng tiếng",
+          tr("ovTuneBtnTitle"),
           toggleTunePanel,
           false
         );
@@ -226,10 +297,26 @@ window.SubVideoOverlay = (() => {
         bar.appendChild(dubBtn);
         bar.appendChild(tuneBtn);
         containerEl.appendChild(bar);
+        dubBtn.classList.toggle("sv-hidden", currentLangCode !== "vi");
       }
     }
 
     return true;
+  }
+
+  function setUiLang(langCode) {
+    currentUiLang = window.SubVideoI18n
+      ? window.SubVideoI18n.normalizeLang(langCode)
+      : String(langCode || "vi").toLowerCase();
+    applyOverlayLanguage();
+  }
+
+  function setTargetLang(langCode) {
+    currentLangCode = String(langCode || "vi").toLowerCase();
+    updateSubButtonLabel();
+    if (dubBtn) {
+      dubBtn.classList.toggle("sv-hidden", currentLangCode !== "vi");
+    }
   }
 
   function setTuning(tuning) {
@@ -248,7 +335,7 @@ window.SubVideoOverlay = (() => {
       subBtn.setAttribute("aria-pressed", enabled ? "true" : "false");
     }
     if (!enabled) {
-      setSubtitle("");
+      setSubtitle("", "");
       clearStatus();
     }
   }
@@ -262,16 +349,27 @@ window.SubVideoOverlay = (() => {
     }
   }
 
-  function setSubtitle(text) {
-    if (!textEl) return;
-    const clean = String(text || "").trim();
-    if (!clean) {
+  function setSubtitle(translatedText, originalText = "") {
+    if (!subBoxEl || !textEl || !origEl) return;
+    const main = String(translatedText || "").trim();
+    const orig = String(originalText || "").trim();
+    if (!main && !orig) {
       textEl.textContent = "";
-      textEl.classList.add("sv-hidden");
+      origEl.textContent = "";
+      origEl.classList.add("sv-hidden");
+      subBoxEl.classList.add("sv-hidden");
       return;
     }
-    textEl.textContent = clean;
-    textEl.classList.remove("sv-hidden");
+
+    textEl.textContent = main || orig;
+    if (orig && orig.toLowerCase() !== main.toLowerCase()) {
+      origEl.textContent = orig;
+      origEl.classList.remove("sv-hidden");
+    } else {
+      origEl.textContent = "";
+      origEl.classList.add("sv-hidden");
+    }
+    subBoxEl.classList.remove("sv-hidden");
   }
 
   function setStatus(message, { isError = false, autoHideMs = 0 } = {}) {
@@ -304,6 +402,8 @@ window.SubVideoOverlay = (() => {
 
   return {
     ensureMounted,
+    setUiLang,
+    setTargetLang,
     setTuning,
     setEnabledState,
     setDubState,

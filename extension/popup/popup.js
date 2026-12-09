@@ -1,62 +1,69 @@
-// Tab switching
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    const target = document.getElementById(btn.dataset.tab);
-    if (target) target.classList.add("active");
-    if (btn.dataset.tab === "tabDub") {
-      void refreshLocalHealth();
-    }
-  });
-});
+// Popup 2 lớp + Đa ngôn ngữ giao diện tiện ích (9 ngôn ngữ)
 
-// Tab 1 elements
+const uiLangSelect = document.getElementById("uiLang");
+const apiStatus = document.getElementById("apiStatus");
+const targetLangSelect = document.getElementById("targetLang");
+const bilingualToggle = document.getElementById("bilingualToggle");
+const activateSiteBtn = document.getElementById("activateSiteBtn");
+const whisperBtn = document.getElementById("whisperBtn");
+const pageActionMsg = document.getElementById("pageActionMsg");
+
+const quickApiKeyInput = document.getElementById("quickApiKey");
+const quickSaveBtn = document.getElementById("quickSaveBtn");
+const statusDetail = document.getElementById("statusDetail");
+const quickSaveMsg = document.getElementById("quickSaveMsg");
+
+const stVieneu = document.getElementById("stVieneu");
+const dubLangNote = document.getElementById("dubLangNote");
+const dubControls = document.getElementById("dubControls");
+const vieneuVoiceSelect = document.getElementById("vieneuVoice");
+const checkLocalBtn = document.getElementById("checkLocalBtn");
+const quickTokenBox = document.getElementById("quickTokenBox");
+const quickServerTokenInput = document.getElementById("quickServerToken");
+const quickTokenBtn = document.getElementById("quickTokenBtn");
+const localDetail = document.getElementById("localDetail");
+
+// Advanced
+const advancedForm = document.getElementById("advancedForm");
 const profilesListEl = document.getElementById("profilesList");
 const addProfileBtn = document.getElementById("addProfileBtn");
 const prefetchModeSelect = document.getElementById("prefetchMode");
 const glossaryInput = document.getElementById("glossary");
-const settingsForm = document.getElementById("settingsForm");
-const saveBtn = document.getElementById("saveBtn");
-const saveMsg = document.getElementById("saveMsg");
-const apiStatus = document.getElementById("apiStatus");
-const statusDetail = document.getElementById("statusDetail");
+const serverPortInput = document.getElementById("serverPort");
+const extIdInput = document.getElementById("extId");
+const copyExtIdBtn = document.getElementById("copyExtId");
+const serverTokenInput = document.getElementById("serverToken");
+const saveAdvBtn = document.getElementById("saveAdvBtn");
+const advSaveMsg = document.getElementById("advSaveMsg");
 const cacheInfo = document.getElementById("cacheInfo");
 const clearCacheBtn = document.getElementById("clearCacheBtn");
 
-// Tab 2 elements
-const activateSiteBtn = document.getElementById("activateSiteBtn");
-const whisperBtn = document.getElementById("whisperBtn");
-const pageActionMsg = document.getElementById("pageActionMsg");
-const checkLocalBtn = document.getElementById("checkLocalBtn");
-const stLocal = document.getElementById("stLocal");
-const stVieneu = document.getElementById("stVieneu");
-const stWhisper = document.getElementById("stWhisper");
-const localDetail = document.getElementById("localDetail");
-const extIdInput = document.getElementById("extId");
-const copyExtIdBtn = document.getElementById("copyExtId");
-const serverPortInput = document.getElementById("serverPort");
-const serverTokenInput = document.getElementById("serverToken");
-const vieneuVoiceSelect = document.getElementById("vieneuVoice");
-const localForm = document.getElementById("localForm");
-const localSaveMsg = document.getElementById("localSaveMsg");
-
-const PROVIDER_OPTIONS = [
-  ["gemini", "Google Gemini (miễn phí)"],
-  ["groq", "Groq (nhanh, miễn phí)"],
-  ["claude", "Anthropic Claude"],
-  ["openai", "OpenAI"],
-  ["deepseek", "DeepSeek"],
-  ["openrouter", "OpenRouter"],
-  ["custom", "Tùy chỉnh (OpenAI)"],
-];
-
+let currentUiLang = "vi";
 let providersMap = {};
-let profiles = []; // [{ id, provider, apiKey, model, customBaseUrl }]
-let profileStatusMap = new Map(); // id -> { ok, text, error }
+let profiles = [];
+let profileStatusMap = new Map();
 let whisperActive = false;
 let savedVoice = "";
+let loadedVoices = [];
+let cachedVideoCount = 0;
+let lastApiState = { kind: "unchecked" };
+let lastLocalState = { kind: "idle" };
+
+function tr(key, vars = null) {
+  return window.SubVideoI18n ? window.SubVideoI18n.t(currentUiLang, key, vars) : key;
+}
+
+function getProviderOptions() {
+  return [
+    ["gemini", tr("provGemini")],
+    ["groq", tr("provGroq")],
+    ["claude", "Anthropic Claude"],
+    ["openai", "OpenAI"],
+    ["deepseek", "DeepSeek"],
+    ["openrouter", "OpenRouter"],
+    ["custom", tr("provCustom")],
+  ];
+}
 
 function sendMsg(msg) {
   return new Promise((resolve) => {
@@ -65,7 +72,7 @@ function sendMsg(msg) {
         resolve({ ok: false, error: chrome.runtime.lastError.message });
         return;
       }
-      resolve(resp || { ok: false, error: "Không nhận được phản hồi." });
+      resolve(resp || { ok: false, error: tr("msgNoResponse") });
     });
   });
 }
@@ -90,6 +97,15 @@ function defaultModelFor(providerKey) {
   return (providersMap[providerKey] && providersMap[providerKey].defaultModel) || "";
 }
 
+function detectProviderFromKey(key) {
+  const k = String(key || "").trim();
+  if (k.startsWith("sk-ant-")) return "claude";
+  if (k.startsWith("AIza")) return "gemini";
+  if (k.startsWith("gsk_")) return "groq";
+  if (k.startsWith("sk-or-")) return "openrouter";
+  return "";
+}
+
 function makeNewProfile(providerKey = "groq") {
   return {
     id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
@@ -100,11 +116,78 @@ function makeNewProfile(providerKey = "groq") {
   };
 }
 
+function renderApiBadge() {
+  const s = lastApiState;
+  if (s.kind === "checking") setBadge(apiStatus, tr("badgeChecking"), "warn");
+  else if (s.kind === "readyCount") setBadge(apiStatus, tr("badgeReadyCount", { ok: s.ok, total: s.total }), "ok");
+  else if (s.kind === "readySimple") setBadge(apiStatus, tr("badgeReadySimple", { count: s.count }), "ok");
+  else if (s.kind === "noKey") setBadge(apiStatus, tr("badgeNoKey"), "warn");
+  else if (s.kind === "notReady") setBadge(apiStatus, tr("badgeNotReady"), "err");
+  else setBadge(apiStatus, tr("badgeUnchecked"), "");
+}
+
+function renderLocalBadge() {
+  if ((targetLangSelect.value || "vi") !== "vi") {
+    setBadge(stVieneu, tr("dubOnlyViBadge"), "warn");
+    return;
+  }
+  const s = lastLocalState;
+  if (s.kind === "checking") setBadge(stVieneu, tr("badgeChecking"), "");
+  else if (s.kind === "disconnected") setBadge(stVieneu, tr("localNotConnected"), "warn");
+  else if (s.kind === "readyVoice") setBadge(stVieneu, tr("localReadyVoice", { voice: s.voice }), "ok");
+  else if (s.kind === "loading") setBadge(stVieneu, tr("localLoadingVoice"), "warn");
+  else if (s.kind === "autoLoad") setBadge(stVieneu, tr("localAutoLoad"), "ok");
+  else if (s.kind === "notInstalled") setBadge(stVieneu, tr("localNotInstalled"), "err");
+  else setBadge(stVieneu, "...", "");
+}
+
+function applyUiLanguage(lang) {
+  currentUiLang = window.SubVideoI18n ? window.SubVideoI18n.normalizeLang(lang) : "vi";
+  document.documentElement.lang = currentUiLang;
+  uiLangSelect.value = currentUiLang;
+
+  document.querySelectorAll("[data-i18n]").forEach((el) => {
+    el.textContent = tr(el.dataset.i18n);
+  });
+  document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+    el.placeholder = tr(el.dataset.i18nPlaceholder);
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((el) => {
+    el.title = tr(el.dataset.i18nTitle);
+  });
+
+  updateWhisperButton();
+  renderApiBadge();
+  renderLocalBadge();
+  populateVoices(loadedVoices, savedVoice);
+  cacheInfo.textContent = tr("cacheInfo", { count: cachedVideoCount });
+  renderProfiles();
+}
+
+function updateDubSectionForLang(lang) {
+  const isVi = (lang || "vi") === "vi";
+  dubLangNote.classList.toggle("hidden", isVi);
+  dubControls.classList.toggle("hidden", !isVi);
+  renderLocalBadge();
+}
+
+function updateWhisperButton() {
+  if (whisperActive) {
+    whisperBtn.textContent = tr("btnWhisperStop");
+    whisperBtn.classList.add("active-danger");
+  } else {
+    whisperBtn.textContent = tr("btnWhisperStart");
+    whisperBtn.classList.remove("active-danger");
+  }
+}
+
 function renderProfiles() {
   profilesListEl.innerHTML = "";
   if (profiles.length === 0) {
     profiles.push(makeNewProfile("gemini"));
   }
+
+  const providerOptions = getProviderOptions();
 
   profiles.forEach((prof, idx) => {
     const card = document.createElement("div");
@@ -112,20 +195,20 @@ function renderProfiles() {
 
     const st = profileStatusMap.get(prof.id);
     const badgeHtml = st
-      ? `<span class="badge ${st.ok ? "ok" : "err"}">${st.ok ? "Sẵn sàng" : "Lỗi"}</span>`
+      ? `<span class="badge ${st.ok ? "ok" : "err"}">${st.ok ? tr("profileReady") : tr("profileError")}</span>`
       : "";
 
     const head = document.createElement("div");
     head.className = "profile-head";
     head.innerHTML = `
       <div class="profile-title">
-        <span>#${idx + 1} ${idx === 0 ? "(Ưu tiên chính)" : "(Dự phòng)"}</span>
+        <span>#${idx + 1} ${idx === 0 ? tr("profilePrimary") : tr("profileBackup")}</span>
         ${badgeHtml}
       </div>
       <div class="profile-actions">
-        <button type="button" class="btn-mini up" title="Đưa lên ưu tiên cao hơn">▲</button>
-        <button type="button" class="btn-mini down" title="Đưa xuống">▼</button>
-        <button type="button" class="btn-mini del" title="Xóa API này">✕</button>
+        <button type="button" class="btn-mini up">▲</button>
+        <button type="button" class="btn-mini down">▼</button>
+        <button type="button" class="btn-mini del">✕</button>
       </div>
     `;
 
@@ -140,17 +223,20 @@ function renderProfiles() {
     upBtn.addEventListener("click", () => {
       if (idx === 0) return;
       [profiles[idx - 1], profiles[idx]] = [profiles[idx], profiles[idx - 1]];
+      syncQuickKeyFromPrimary();
       renderProfiles();
     });
     downBtn.addEventListener("click", () => {
       if (idx >= profiles.length - 1) return;
       [profiles[idx + 1], profiles[idx]] = [profiles[idx], profiles[idx + 1]];
+      syncQuickKeyFromPrimary();
       renderProfiles();
     });
     delBtn.addEventListener("click", () => {
       if (profiles.length <= 1) return;
       profiles.splice(idx, 1);
       profileStatusMap.delete(prof.id);
+      syncQuickKeyFromPrimary();
       renderProfiles();
     });
 
@@ -158,7 +244,7 @@ function renderProfiles() {
     grid.className = "profile-grid";
 
     const sel = document.createElement("select");
-    for (const [val, label] of PROVIDER_OPTIONS) {
+    for (const [val, label] of providerOptions) {
       const opt = document.createElement("option");
       opt.value = val;
       opt.textContent = label;
@@ -168,18 +254,18 @@ function renderProfiles() {
 
     const modelInp = document.createElement("input");
     modelInp.type = "text";
-    modelInp.placeholder = "Tên model";
+    modelInp.placeholder = tr("profileModelPlaceholder");
     modelInp.value = prof.model || defaultModelFor(sel.value);
 
     const keyInp = document.createElement("input");
     keyInp.type = "password";
-    keyInp.placeholder = "Dán API key (tự nhận Claude / Gemini / Groq)";
+    keyInp.placeholder = tr("profileKeyPlaceholder");
     keyInp.autocomplete = "off";
     keyInp.value = prof.apiKey || "";
 
     const urlInp = document.createElement("input");
     urlInp.type = "url";
-    urlInp.placeholder = "Base URL (https://.../v1)";
+    urlInp.placeholder = tr("profileBaseUrlPlaceholder");
     urlInp.value = prof.customBaseUrl || "";
     urlInp.style.marginTop = "6px";
     urlInp.classList.toggle("hidden", sel.value !== "custom");
@@ -202,12 +288,7 @@ function renderProfiles() {
     keyInp.addEventListener("input", () => {
       const key = keyInp.value.trim();
       prof.apiKey = key;
-      let detected = "";
-      if (key.startsWith("sk-ant-")) detected = "claude";
-      else if (key.startsWith("AIza")) detected = "gemini";
-      else if (key.startsWith("gsk_")) detected = "groq";
-      else if (key.startsWith("sk-or-")) detected = "openrouter";
-
+      const detected = detectProviderFromKey(key);
       if (detected && prof.provider !== detected) {
         prof.provider = detected;
         prof.model = defaultModelFor(detected);
@@ -215,6 +296,7 @@ function renderProfiles() {
         modelInp.value = prof.model;
         urlInp.classList.add("hidden");
       }
+      if (idx === 0) quickApiKeyInput.value = key;
     });
 
     grid.appendChild(sel);
@@ -236,29 +318,13 @@ function renderProfiles() {
   });
 }
 
-addProfileBtn.addEventListener("click", () => {
-  // Gợi ý nhà cung cấp chưa có trong danh sách
-  const used = new Set(profiles.map((p) => p.provider));
-  const nextProv = ["gemini", "groq", "claude", "openai", "deepseek", "openrouter"].find(
-    (k) => !used.has(k)
-  ) || "gemini";
-  profiles.push(makeNewProfile(nextProv));
-  renderProfiles();
-  profilesListEl.scrollTop = profilesListEl.scrollHeight;
-});
-
-function updateWhisperButton() {
-  if (whisperActive) {
-    whisperBtn.textContent = "Dừng Whisper (đang nghe tab này)";
-    whisperBtn.classList.add("active-danger");
-  } else {
-    whisperBtn.textContent = "Bật Whisper (video không có phụ đề)";
-    whisperBtn.classList.remove("active-danger");
-  }
+function syncQuickKeyFromPrimary() {
+  quickApiKeyInput.value = (profiles[0] && profiles[0].apiKey) || "";
 }
 
 async function testAllApis() {
-  setBadge(apiStatus, "Đang kiểm tra...", "warn");
+  lastApiState = { kind: "checking" };
+  renderApiBadge();
   showBox(statusDetail, "");
   profileStatusMap.clear();
 
@@ -269,19 +335,27 @@ async function testAllApis() {
   renderProfiles();
 
   if (res.ok) {
-    setBadge(apiStatus, `Sẵn sàng (${res.okCount}/${res.totalCount} API)`, "ok");
+    lastApiState = { kind: "readyCount", ok: res.okCount, total: res.totalCount };
+    renderApiBadge();
     if (res.okCount < res.totalCount) {
-      showBox(statusDetail, "Một số API dự phòng đang lỗi (xem chi tiết màu đỏ ở từng mục).", true);
+      showBox(statusDetail, tr("backupApiError"), true);
     }
   } else {
-    setBadge(apiStatus, "Chưa sẵn sàng", "err");
-    showBox(statusDetail, res.error || "Không kết nối được API dịch nào.", true);
+    lastApiState = { kind: "notReady" };
+    renderApiBadge();
+    showBox(statusDetail, res.error || tr("apiConnectError"), true);
   }
 }
 
 function populateVoices(voices, selected) {
-  vieneuVoiceSelect.innerHTML = '<option value="">Mặc định máy chủ</option>';
-  for (const v of voices || []) {
+  loadedVoices = Array.isArray(voices) ? voices.slice() : [];
+  vieneuVoiceSelect.innerHTML = "";
+  const defOpt = document.createElement("option");
+  defOpt.value = "";
+  defOpt.textContent = tr("voiceDefault");
+  vieneuVoiceSelect.appendChild(defOpt);
+
+  for (const v of loadedVoices) {
     const opt = document.createElement("option");
     opt.value = v;
     opt.textContent = v;
@@ -291,77 +365,138 @@ function populateVoices(voices, selected) {
 }
 
 async function refreshLocalHealth() {
-  setBadge(stLocal, "Đang kiểm tra...", "");
-  setBadge(stVieneu, "...", "");
-  setBadge(stWhisper, "...", "");
+  if (targetLangSelect.value !== "vi") {
+    updateDubSectionForLang(targetLangSelect.value);
+    return;
+  }
+  lastLocalState = { kind: "checking" };
+  renderLocalBadge();
   showBox(localDetail, "");
 
   const res = await sendMsg({ type: "SUBVIDEO_LOCAL_HEALTH" });
   if (!res.ok) {
-    setBadge(stLocal, "Chưa chạy", "err");
-    setBadge(stVieneu, "Chưa rõ", "warn");
-    setBadge(stWhisper, "Chưa rõ", "warn");
-    showBox(localDetail, res.error || "Không kết nối được máy chủ cục bộ.", true);
+    lastLocalState = { kind: "disconnected" };
+    renderLocalBadge();
+    quickTokenBox.classList.remove("hidden");
+    showBox(localDetail, res.error || tr("localStartHint"), true);
     return;
   }
 
-  const d = res.data || {};
-  setBadge(stLocal, `Đang chạy (:${d.port || serverPortInput.value})`, "ok");
-
-  const vn = d.vieneu || {};
-  if (vn.ready) setBadge(stVieneu, `Sẵn sàng (${vn.voice || vn.mode})`, "ok");
-  else if (vn.loading) setBadge(stVieneu, "Đang nạp model...", "warn");
-  else if (vn.installed) setBadge(stVieneu, "Đã cài (chưa nạp)", "warn");
-  else setBadge(stVieneu, "Chưa cài", "err");
+  quickTokenBox.classList.add("hidden");
+  const vn = (res.data && res.data.vieneu) || {};
+  if (vn.ready) lastLocalState = { kind: "readyVoice", voice: vn.voice || vn.mode };
+  else if (vn.loading) lastLocalState = { kind: "loading" };
+  else if (vn.installed) lastLocalState = { kind: "autoLoad" };
+  else lastLocalState = { kind: "notInstalled" };
+  renderLocalBadge();
 
   if (Array.isArray(vn.voices) && vn.voices.length > 0) {
     populateVoices(vn.voices, savedVoice);
   }
-
-  const wh = d.whisper || {};
-  if (wh.ready) setBadge(stWhisper, `Sẵn sàng (${wh.model})`, "ok");
-  else if (wh.installed) setBadge(stWhisper, `Đã cài (${wh.model})`, "ok");
-  else setBadge(stWhisper, "Chưa cài (tùy chọn)", "warn");
-
   if (vn.error) showBox(localDetail, vn.error, true);
 }
 
-async function loadInitial() {
-  const res = await sendMsg({ type: "SUBVIDEO_GET_SETTINGS" });
-  if (res.ok && res.settings) {
-    const s = res.settings;
-    providersMap = res.providers || {};
-    whisperActive = Boolean(res.whisperActive);
-    savedVoice = s.vieneuVoice || "";
+// --- Sự kiện màn hình chính ---
 
-    profiles = Array.isArray(s.apiProfiles) && s.apiProfiles.length > 0
-      ? s.apiProfiles.map((p) => ({ ...p }))
-      : [makeNewProfile("gemini")];
-    renderProfiles();
+uiLangSelect.addEventListener("change", async () => {
+  const nextLang = uiLangSelect.value;
+  applyUiLanguage(nextLang);
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", uiLang: nextLang });
+});
 
-    prefetchModeSelect.value = s.prefetchMode || "1m";
-    glossaryInput.value = (s.glossary || []).join("\n");
-    cacheInfo.textContent = `Đã lưu cache: ${res.cachedVideos || 0} video`;
+targetLangSelect.addEventListener("change", async () => {
+  const lang = targetLangSelect.value;
+  updateDubSectionForLang(lang);
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", targetLang: lang });
+  if (lang === "vi") void refreshLocalHealth();
+});
 
-    extIdInput.value = res.extensionId || chrome.runtime.id;
-    serverPortInput.value = s.serverPort || 18765;
-    serverTokenInput.value = s.serverToken || "";
-    populateVoices(savedVoice ? [savedVoice] : [], savedVoice);
+bilingualToggle.addEventListener("change", async () => {
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", bilingual: bilingualToggle.checked });
+});
+
+quickSaveBtn.addEventListener("click", async () => {
+  const key = quickApiKeyInput.value.trim();
+  if (!profiles[0]) profiles.push(makeNewProfile("gemini"));
+  profiles[0].apiKey = key;
+  const detected = detectProviderFromKey(key);
+  if (detected && profiles[0].provider !== detected) {
+    profiles[0].provider = detected;
+    profiles[0].model = defaultModelFor(detected);
+  }
+
+  quickSaveBtn.disabled = true;
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", apiProfiles: profiles });
+  quickSaveMsg.textContent = tr("savedMsg");
+  quickSaveMsg.classList.remove("hidden");
+  await testAllApis();
+  setTimeout(() => quickSaveMsg.classList.add("hidden"), 2200);
+  quickSaveBtn.disabled = false;
+});
+
+vieneuVoiceSelect.addEventListener("change", async () => {
+  savedVoice = vieneuVoiceSelect.value;
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", vieneuVoice: savedVoice });
+});
+
+quickTokenBtn.addEventListener("click", async () => {
+  const tok = quickServerTokenInput.value.trim();
+  serverTokenInput.value = tok;
+  await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", serverToken: tok });
+  await refreshLocalHealth();
+});
+
+checkLocalBtn.addEventListener("click", () => void refreshLocalHealth());
+
+activateSiteBtn.addEventListener("click", async () => {
+  showBox(pageActionMsg, tr("msgActivatingSite"));
+  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC" });
+  if (!res.ok) {
+    showBox(pageActionMsg, res.error || tr("msgActivateFailed"), true);
+  } else if (res.isYouTube) {
+    showBox(pageActionMsg, tr("msgYouTubeReady"));
+  } else {
+    showBox(pageActionMsg, tr("msgInjectedSite"));
+  }
+});
+
+whisperBtn.addEventListener("click", async () => {
+  whisperBtn.disabled = true;
+  if (whisperActive) {
+    await sendMsg({ type: "SUBVIDEO_STOP_WHISPER" });
+    whisperActive = false;
     updateWhisperButton();
-
-    const activeCount = profiles.filter((p) => p.apiKey).length;
-    if (activeCount > 0) {
-      setBadge(apiStatus, `Đã cấu hình (${activeCount} API)`, "ok");
+    showBox(pageActionMsg, tr("msgWhisperStopped"));
+  } else {
+    showBox(pageActionMsg, tr("msgWhisperStarting"));
+    const res = await sendMsg({ type: "SUBVIDEO_START_WHISPER" });
+    if (res.ok) {
+      whisperActive = true;
+      updateWhisperButton();
+      showBox(pageActionMsg, tr("msgWhisperRunning"));
     } else {
-      setBadge(apiStatus, "Chưa nhập API key", "warn");
+      showBox(pageActionMsg, res.error || tr("msgWhisperFailed"), true);
     }
   }
-}
+  whisperBtn.disabled = false;
+});
 
-settingsForm.addEventListener("submit", async (e) => {
+// --- Sự kiện Cài đặt nâng cao ---
+
+addProfileBtn.addEventListener("click", () => {
+  const used = new Set(profiles.map((p) => p.provider));
+  const nextProv = ["gemini", "groq", "claude", "openai", "deepseek", "openrouter"].find(
+    (k) => !used.has(k)
+  ) || "gemini";
+  profiles.push(makeNewProfile(nextProv));
+  renderProfiles();
+  profilesListEl.scrollTop = profilesListEl.scrollHeight;
+});
+
+advancedForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  saveBtn.disabled = true;
-  saveMsg.textContent = "";
+  saveAdvBtn.disabled = true;
+  advSaveMsg.textContent = "";
 
   const glossary = glossaryInput.value
     .split(/[\n,]/)
@@ -373,92 +508,83 @@ settingsForm.addEventListener("submit", async (e) => {
     apiProfiles: profiles,
     prefetchMode: prefetchModeSelect.value,
     glossary,
+    serverPort: parseInt(serverPortInput.value, 10) || 18765,
+    serverToken: serverTokenInput.value.trim(),
   });
 
   if (saved.ok) {
     if (saved.settings && Array.isArray(saved.settings.apiProfiles)) {
       profiles = saved.settings.apiProfiles.map((p) => ({ ...p }));
+      syncQuickKeyFromPrimary();
     }
-    saveMsg.textContent = "Đã lưu!";
+    quickServerTokenInput.value = serverTokenInput.value.trim();
+    advSaveMsg.textContent = tr("savedMsg");
     await testAllApis();
-    setTimeout(() => {
-      saveMsg.textContent = "";
-    }, 2500);
-  } else {
-    saveMsg.textContent = "Lỗi khi lưu";
-  }
-  saveBtn.disabled = false;
-});
-
-clearCacheBtn.addEventListener("click", async () => {
-  const res = await sendMsg({ type: "SUBVIDEO_CLEAR_CACHE" });
-  if (res.ok) cacheInfo.textContent = "Đã lưu cache: 0 video";
-});
-
-localForm.addEventListener("submit", async (e) => {
-  e.preventDefault();
-  savedVoice = vieneuVoiceSelect.value;
-  const res = await sendMsg({
-    type: "SUBVIDEO_SAVE_SETTINGS",
-    serverPort: parseInt(serverPortInput.value, 10) || 18765,
-    serverToken: serverTokenInput.value.trim(),
-    vieneuVoice: savedVoice,
-  });
-  if (res.ok) {
-    localSaveMsg.textContent = "Đã lưu!";
-    setTimeout(() => {
-      localSaveMsg.textContent = "";
-    }, 2000);
     await refreshLocalHealth();
+    setTimeout(() => {
+      advSaveMsg.textContent = "";
+    }, 2500);
   }
-});
-
-checkLocalBtn.addEventListener("click", () => {
-  void refreshLocalHealth();
+  saveAdvBtn.disabled = false;
 });
 
 copyExtIdBtn.addEventListener("click", async () => {
   if (!extIdInput.value) return;
   try {
     await navigator.clipboard.writeText(extIdInput.value);
-    copyExtIdBtn.textContent = "Đã chép";
+    copyExtIdBtn.textContent = tr("btnCopied");
     setTimeout(() => {
-      copyExtIdBtn.textContent = "Chép";
+      copyExtIdBtn.textContent = tr("btnCopy");
     }, 1500);
   } catch (_e) {}
 });
 
-activateSiteBtn.addEventListener("click", async () => {
-  showBox(pageActionMsg, "Đang gắn bộ dịch phụ đề lên trang hiện tại...");
-  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC" });
-  if (!res.ok) {
-    showBox(pageActionMsg, res.error || "Không kích hoạt được trên trang này.", true);
-  } else if (res.isYouTube) {
-    showBox(pageActionMsg, "YouTube đã tự gắn sẵn nút VI và ĐỌC ngay trên trình phát.");
-  } else {
-    showBox(pageActionMsg, "Đã gắn nút VI / ĐỌC lên video trên trang này!");
+clearCacheBtn.addEventListener("click", async () => {
+  const res = await sendMsg({ type: "SUBVIDEO_CLEAR_CACHE" });
+  if (res.ok) {
+    cachedVideoCount = 0;
+    cacheInfo.textContent = tr("cacheInfo", { count: 0 });
   }
 });
 
-whisperBtn.addEventListener("click", async () => {
-  whisperBtn.disabled = true;
-  if (whisperActive) {
-    await sendMsg({ type: "SUBVIDEO_STOP_WHISPER" });
-    whisperActive = false;
-    updateWhisperButton();
-    showBox(pageActionMsg, "Đã dừng Whisper.");
-  } else {
-    showBox(pageActionMsg, "Đang khởi động Whisper nghe âm thanh tab...");
-    const res = await sendMsg({ type: "SUBVIDEO_START_WHISPER" });
-    if (res.ok) {
-      whisperActive = true;
-      updateWhisperButton();
-      showBox(pageActionMsg, "Whisper đang chạy! Hãy bấm phát video (phụ đề sẽ hiện sau ~4 giây).");
-    } else {
-      showBox(pageActionMsg, res.error || "Không bật được Whisper.", true);
-    }
+// --- Khởi tạo ---
+
+async function loadInitial() {
+  const res = await sendMsg({ type: "SUBVIDEO_GET_SETTINGS" });
+  if (!res.ok || !res.settings) return;
+
+  const s = res.settings;
+  providersMap = res.providers || {};
+  whisperActive = Boolean(res.whisperActive);
+  savedVoice = s.vieneuVoice || "";
+  cachedVideoCount = res.cachedVideos || 0;
+
+  targetLangSelect.value = s.targetLang || "vi";
+  bilingualToggle.checked = Boolean(s.bilingual);
+
+  profiles = Array.isArray(s.apiProfiles) && s.apiProfiles.length > 0
+    ? s.apiProfiles.map((p) => ({ ...p }))
+    : [makeNewProfile("gemini")];
+  syncQuickKeyFromPrimary();
+
+  prefetchModeSelect.value = s.prefetchMode || "1m";
+  glossaryInput.value = (s.glossary || []).join("\n");
+
+  extIdInput.value = res.extensionId || chrome.runtime.id;
+  serverPortInput.value = s.serverPort || 18765;
+  serverTokenInput.value = s.serverToken || "";
+  quickServerTokenInput.value = s.serverToken || "";
+  loadedVoices = savedVoice ? [savedVoice] : [];
+
+  const activeCount = profiles.filter((p) => p.apiKey).length;
+  lastApiState = activeCount > 0 ? { kind: "readySimple", count: activeCount } : { kind: "noKey" };
+
+  applyUiLanguage(s.uiLang || "vi");
+  updateDubSectionForLang(s.targetLang || "vi");
+
+  if ((s.targetLang || "vi") === "vi") {
+    void refreshLocalHealth();
   }
-  whisperBtn.disabled = false;
-});
+}
 
 void loadInitial();

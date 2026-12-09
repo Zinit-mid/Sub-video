@@ -67,12 +67,27 @@ const DRM_BLOCKED_HOSTS = [
   "spotify.com",
 ];
 
+const TARGET_LANGUAGES = {
+  vi: { name: "Tiếng Việt", native: "Tiếng Việt", unit: "âm tiết", ratePerSec: 4.8 },
+  en: { name: "English", native: "English", unit: "từ", ratePerSec: 2.8 },
+  ja: { name: "Japanese", native: "日本語 (Tiếng Nhật)", unit: "ký tự", ratePerSec: 5.5 },
+  ko: { name: "Korean", native: "한국어 (Tiếng Hàn)", unit: "ký tự", ratePerSec: 4.8 },
+  zh: { name: "Simplified Chinese", native: "中文 (Tiếng Trung)", unit: "ký tự", ratePerSec: 4.5 },
+  fr: { name: "French", native: "Français (Tiếng Pháp)", unit: "từ", ratePerSec: 2.7 },
+  de: { name: "German", native: "Deutsch (Tiếng Đức)", unit: "từ", ratePerSec: 2.5 },
+  es: { name: "Spanish", native: "Español (Tiếng Tây Ban Nha)", unit: "từ", ratePerSec: 2.9 },
+  th: { name: "Thai", native: "ภาษาไทย (Tiếng Thái)", unit: "ký tự", ratePerSec: 12.0 },
+};
+
 const DEFAULT_SETTINGS = {
   provider: "gemini",
   apiKey: "",
   model: "gemini-3.1-flash-lite",
   customBaseUrl: "",
   apiProfiles: [],
+  uiLang: "vi",
+  targetLang: "vi",
+  bilingual: false,
   glossary: [],
   prefetchMode: "1m",
   enabled: false,
@@ -287,6 +302,8 @@ async function getSettings() {
     model: primary.model,
     customBaseUrl: primary.customBaseUrl,
     apiProfiles,
+    targetLang: TARGET_LANGUAGES[stored.targetLang] ? stored.targetLang : "vi",
+    bilingual: Boolean(stored.bilingual),
     glossary: Array.isArray(stored.glossary) ? stored.glossary : [],
     prefetchMode: ["1m", "5m", "full"].includes(stored.prefetchMode) ? stored.prefetchMode : "1m",
     enabled: Boolean(stored.enabled),
@@ -603,13 +620,21 @@ async function handleTranslate(payload) {
     return { ok: false, error: "Thiếu dữ liệu phụ đề cần dịch." };
   }
 
+  const targetLang = TARGET_LANGUAGES[payload.target_lang]
+    ? payload.target_lang
+    : cfg.targetLang || "vi";
+  const langMeta = TARGET_LANGUAGES[targetLang] || TARGET_LANGUAGES.vi;
+  const cacheVideoKey = videoId === "__live__" ? "__live__" : `${videoId}__${targetLang}`;
+
   const glossary = Array.isArray(payload.glossary) ? payload.glossary : cfg.glossary;
   const gHash = await computeGlossaryHash(glossary);
 
   let cachedVideo = null;
-  try {
-    cachedVideo = await idbGetVideo(videoId);
-  } catch (_e) {}
+  if (cacheVideoKey !== "__live__") {
+    try {
+      cachedVideo = await idbGetVideo(cacheVideoKey);
+    } catch (_e) {}
+  }
   const cachedSegs = (cachedVideo && cachedVideo.segments) || {};
 
   const missing = [];
@@ -627,30 +652,30 @@ async function handleTranslate(payload) {
   if (missing.length > 0) {
     const promptItems = missing.map((item) => {
       const durSec = Math.max(1.0, (Number(item.end_ms) - Number(item.start_ms)) / 1000.0);
-      const maxSyllables = Math.max(5, Math.round(durSec * 4.8));
+      const maxBudget = Math.max(5, Math.round(durSec * langMeta.ratePerSec));
       return {
         id: Number(item.id),
         duration_sec: Number(durSec.toFixed(1)),
-        max_syllables: maxSyllables,
+        max_length: `${maxBudget} ${langMeta.unit}`,
         text: String(item.text || ""),
       };
     });
 
     const systemPrompt =
-      "Bạn là biên dịch viên lồng tiếng Việt chuyên nghiệp cho video. " +
-      "Nhiệm vụ: dịch các câu phụ đề sang tiếng Việt tự nhiên, dễ nghe, ngắn gọn để người đọc kịp trong khung thời gian duration_sec " +
-      "(cố gắng không vượt quá max_syllables âm tiết). " +
-      "Quy tắc bắt buộc:\n" +
-      "1. Dùng video_title và previous_vietnamese_context để giữ nhất quán xưng hô, ngữ cảnh và thuật ngữ.\n" +
-      "2. Giữ nguyên chính tả các tên riêng và thuật ngữ trong glossary_keep_original.\n" +
-      "3. Giữ đúng số lượng và id từng mục, không gộp hay bỏ sót.\n" +
-      '4. Chỉ trả về mảng JSON hợp lệ dạng [{"id": 1, "vi": "..."}], không kèm giải thích hay markdown thừa.';
+      `You are a professional video subtitle translator. Translate each subtitle line into natural, concise ${langMeta.name} (${targetLang}) ` +
+      `so it fits comfortably within duration_sec (aim not to exceed max_length). ` +
+      "Rules:\n" +
+      "1. Use video_title and previous_translated_context to keep pronouns, tone, and terminology consistent.\n" +
+      "2. Keep proper nouns and terms in glossary_keep_original unchanged.\n" +
+      "3. Preserve exact item count and id; do not merge or skip items.\n" +
+      '4. Return ONLY a valid JSON array like [{"id": 1, "vi": "..."}] (always use the key name "vi" for the translated text), with no extra text or markdown.';
 
     const userPayload = {
       video_title: String(payload.video_title || "").slice(0, 200),
-      source_lang: String(payload.source_lang || "en"),
+      source_lang: String(payload.source_lang || "auto"),
+      target_language: `${langMeta.name} (${targetLang})`,
       glossary_keep_original: glossary.map((g) => String(g).trim()).filter(Boolean).slice(0, 80),
-      previous_vietnamese_context: (payload.context || []).slice(-5),
+      previous_translated_context: (payload.context || []).slice(-5),
       items: promptItems,
     };
 
@@ -679,8 +704,11 @@ async function handleTranslate(payload) {
     const byId = new Map();
     const parsedList = Array.isArray(parsed) ? parsed : [];
     for (const entry of parsedList) {
-      if (entry && entry.id !== undefined && typeof entry.vi === "string") {
-        byId.set(Number(entry.id), entry.vi.trim());
+      if (entry && entry.id !== undefined) {
+        const translated = entry.vi ?? entry.text ?? entry.translation;
+        if (typeof translated === "string") {
+          byId.set(Number(entry.id), translated.trim());
+        }
       }
     }
 
@@ -690,8 +718,9 @@ async function handleTranslate(payload) {
       let vi = byId.get(Number(item.id)) || "";
       if (!vi && parsedList.length === missing.length) {
         const posEntry = parsedList[idx];
-        if (posEntry && typeof posEntry.vi === "string") {
-          vi = posEntry.vi.trim();
+        const fallbackText = posEntry && (posEntry.vi ?? posEntry.text ?? posEntry.translation);
+        if (typeof fallbackText === "string") {
+          vi = fallbackText.trim();
         }
       }
       if (vi) {
@@ -709,10 +738,10 @@ async function handleTranslate(payload) {
       }
     }
 
-    if (Object.keys(toStore).length > 0 && videoId !== "__live__") {
+    if (Object.keys(toStore).length > 0 && cacheVideoKey !== "__live__") {
       try {
-        await idbSaveSegments(videoId, {
-          sourceLang: payload.source_lang || "en",
+        await idbSaveSegments(cacheVideoKey, {
+          sourceLang: payload.source_lang || "auto",
           isNativeVi: false,
           model: usedModel,
           glossaryHash: gHash,
@@ -727,6 +756,7 @@ async function handleTranslate(payload) {
     data: {
       items: items.map((item) => resultsByKey.get(item.key)),
       glossary_hash: gHash,
+      target_lang: targetLang,
     },
   };
 }
@@ -827,6 +857,7 @@ async function injectGenericIntoTab(tab) {
     await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: [
+        "src/i18n.js",
         "src/subtitle_merger.js",
         "src/audio_sync.js",
         "src/overlay.js",
@@ -962,8 +993,11 @@ async function handleAsrChunk(tabId, wavBase64) {
     const lang = String((asrRes.data && asrRes.data.language) || "").toLowerCase();
     if (!text) return;
 
-    // Nếu giọng nói đã là tiếng Việt thì hiển thị luôn, không dịch lại
-    if (lang === "vi" || lang.startsWith("vi-")) {
+    const cfg = await getSettings();
+    const targetLang = cfg.targetLang || "vi";
+
+    // Nếu giọng nói gốc đã trùng đúng ngôn ngữ đích thì hiển thị luôn, không dịch lại
+    if (lang === targetLang || lang.startsWith(`${targetLang}-`)) {
       whisperContext.push(text);
       if (whisperContext.length > 5) whisperContext = whisperContext.slice(-5);
       await chrome.tabs.sendMessage(tabId, {
@@ -977,7 +1011,8 @@ async function handleAsrChunk(tabId, wavBase64) {
     const trRes = await handleTranslate({
       video_id: "__live__",
       video_title: whisperTitle,
-      source_lang: lang || "en",
+      source_lang: lang || "auto",
+      target_lang: targetLang,
       context: whisperContext,
       items: [{ id: 1, key: `live_${Date.now()}`, start_ms: 0, end_ms: 4000, text }],
     });
@@ -1023,6 +1058,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           ok: true,
           settings,
           providers: PROVIDERS,
+          targetLanguages: TARGET_LANGUAGES,
           cachedVideos,
           whisperActive: Boolean(whisperTabId),
           whisperTabId,
@@ -1051,6 +1087,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (typeof msg.apiKey === "string") next.apiKey = msg.apiKey.trim();
         if (typeof msg.model === "string") next.model = msg.model.trim();
         if (typeof msg.customBaseUrl === "string") next.customBaseUrl = msg.customBaseUrl.trim();
+        if (typeof msg.uiLang === "string" && TARGET_LANGUAGES[msg.uiLang]) {
+          next.uiLang = msg.uiLang;
+        }
+        if (typeof msg.targetLang === "string" && TARGET_LANGUAGES[msg.targetLang]) {
+          next.targetLang = msg.targetLang;
+          if (msg.targetLang !== "vi") {
+            next.dubbingEnabled = false;
+          }
+        }
+        if (typeof msg.bilingual === "boolean") next.bilingual = msg.bilingual;
         if (Array.isArray(msg.glossary)) {
           next.glossary = msg.glossary.map((s) => String(s).trim()).filter(Boolean);
         }
@@ -1145,9 +1191,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_GET_CACHE": {
         const videoId = String(msg.videoId || "");
+        const targetLang = TARGET_LANGUAGES[msg.targetLang] ? msg.targetLang : "vi";
+        const cacheKey = `${videoId}__${targetLang}`;
         const gHash = String(msg.glossaryHash || "");
         try {
-          const data = await idbGetVideo(videoId);
+          const data = await idbGetVideo(cacheKey);
           if (!data || !data.segments) {
             sendResponse({ ok: true, data: { video_id: videoId, segments: {} } });
             return;
@@ -1168,6 +1216,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_SAVE_NATIVE": {
         const videoId = String(msg.videoId || "");
+        const targetLang = TARGET_LANGUAGES[msg.targetLang] ? msg.targetLang : "vi";
+        const cacheKey = `${videoId}__${targetLang}`;
         const items = Array.isArray(msg.items) ? msg.items : [];
         if (videoId && items.length > 0) {
           const toStore = {};
@@ -1182,10 +1232,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             };
           }
           try {
-            await idbSaveSegments(videoId, {
-              sourceLang: msg.sourceLang || "vi",
+            await idbSaveSegments(cacheKey, {
+              sourceLang: msg.sourceLang || targetLang,
               isNativeVi: true,
-              model: "native-vi",
+              model: `native-${targetLang}`,
               glossaryHash: "native",
               newSegments: toStore,
             });
