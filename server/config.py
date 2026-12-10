@@ -11,16 +11,14 @@ SERVER_DIR = Path(__file__).resolve().parent
 
 
 def _resolve_data_dir() -> Path:
-    preferred = SERVER_DIR / "data"
+    """Luôn lưu token, cache và log ở 1 chỗ cố định theo người dùng để dời/tải lại thư mục không bao giờ bị lệch Token."""
+    local_app = os.environ.get("LOCALAPPDATA")
+    preferred = Path(local_app) / "SubVideo" if local_app else Path.home() / ".subvideo"
     try:
         preferred.mkdir(parents=True, exist_ok=True)
-        probe = preferred / ".write_test"
-        probe.write_text("ok", encoding="utf-8")
-        probe.unlink(missing_ok=True)
         return preferred
     except OSError:
-        local_app = os.environ.get("LOCALAPPDATA")
-        fallback = Path(local_app) / "SubVideo" if local_app else Path.home() / ".subvideo"
+        fallback = SERVER_DIR / "data"
         fallback.mkdir(parents=True, exist_ok=True)
         return fallback
 
