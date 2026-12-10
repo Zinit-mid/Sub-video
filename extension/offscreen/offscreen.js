@@ -142,9 +142,10 @@ async function startCapture(streamId, tabId) {
   // Nối thẳng ra loa để người dùng vẫn nghe tiếng video bình thường
   sourceNode.connect(audioCtx.destination);
 
-  processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+  await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
+  processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
   sourceNode.connect(processorNode);
-  // Giữ silentGainNode ở phạm vi module để không bị GC ngắt luồng thu âm
+  // Giữ silentGainNode ở phạm vi module để luồng AudioWorklet luôn chạy không tạo tiếng vọng
   silentGainNode = audioCtx.createGain();
   silentGainNode.gain.value = 0;
   processorNode.connect(silentGainNode);
@@ -152,10 +153,10 @@ async function startCapture(streamId, tabId) {
 
   const samplesPerChunk = Math.round(audioCtx.sampleRate * CHUNK_SECONDS);
 
-  processorNode.onaudioprocess = (ev) => {
-    if (!currentTabId) return;
-    const ch = ev.inputBuffer.getChannelData(0);
-    pcmChunks.push(new Float32Array(ch));
+  processorNode.port.onmessage = (ev) => {
+    if (!currentTabId || !ev.data) return;
+    const ch = ev.data;
+    pcmChunks.push(ch);
     collectedSamples += ch.length;
 
     if (collectedSamples >= samplesPerChunk) {
