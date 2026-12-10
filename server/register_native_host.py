@@ -15,6 +15,7 @@ from pathlib import Path
 from .config import DATA_DIR, SERVER_DIR, save_paired_extension_id
 
 HOST_NAME = "com.subvideo.voice"
+OFFICIAL_STORE_EXT_ID = "mhepdddjhecnfaklboamacaglaidkain"
 PROJECT_ROOT = SERVER_DIR.parent
 EXT_ID_RE = re.compile(r"^[a-p]{32}$")
 
@@ -120,20 +121,11 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
     cli_ids = [arg.strip() for arg in sys.argv[1:] if EXT_ID_RE.match(arg.strip())]
-    ext_ids = cli_ids or _discover_extension_ids()
-
-    if not ext_ids:
-        print("Không tự tìm thấy Extension ID của SubVideo trong Chrome/Edge.")
-        print("Mẹo: Mở tiện ích SubVideo -> Cài đặt nâng cao -> bấm 'Chép' Extension ID rồi dán vào dưới đây:")
-        try:
-            manual = input("Dán Extension ID (32 chữ cái, bỏ trống để hủy): ").strip()
-        except EOFError:
-            manual = ""
-        if EXT_ID_RE.match(manual):
-            ext_ids = [manual]
-        else:
-            print("Đã bỏ qua liên kết Native Messaging. Bạn vẫn có thể bật máy chủ bằng run_server_hidden.vbs (tự ghép nối không cần Token).")
-            return
+    discovered = _discover_extension_ids()
+    ext_ids: list[str] = []
+    for eid in [*cli_ids, *discovered, OFFICIAL_STORE_EXT_ID]:
+        if eid and eid not in ext_ids:
+            ext_ids.append(eid)
 
     register_windows(ext_ids)
 
