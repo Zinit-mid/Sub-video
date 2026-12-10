@@ -195,14 +195,42 @@ class WhisperEngine:
             finally:
                 self._loading = False
 
+    def _run_transcribe(self, audio: np.ndarray, lang_arg: str | None) -> dict[str, Any]:
+        seg_iter, info = self._model.transcribe(
+            audio,
+            language=lang_arg,
+            beam_size=1,
+            vad_filter=False,
+            condition_on_previous_text=False,
+        )
+        segments = []
+        texts = []
+        for seg in seg_iter:
+            t = str(seg.text or "").strip()
+            if t:
+                texts.append(t)
+                segments.append(
+                    {
+                        "start": round(float(seg.start), 2),
+                        "end": round(float(seg.end), 2),
+                        "text": t,
+                    }
+                )
+        detected_lang = getattr(info, "language", "") or (lang_arg or "")
+        return {
+            "language": detected_lang,
+            "text": " ".join(texts).strip(),
+            "segments": segments,
+        }
+
     def transcribe_wav(self, wav_bytes: bytes, language: str | None = None) -> dict[str, Any]:
         audio = _decode_wav_mono_16k(wav_bytes)
         if audio.size < 1600:  # < 0.1 giây
             return {"language": language or "", "text": "", "segments": []}
 
-        # Bỏ qua đoạn quá nhỏ / im lặng
+        # Bỏ qua đoạn im lặng hoàn toàn
         rms = float(np.sqrt(np.mean(audio * audio)))
-        if rms < 0.004:
+        if rms < 0.001:
             return {"language": language or "", "text": "", "segments": []}
 
         self.ensure_loaded()
@@ -211,31 +239,21 @@ class WhisperEngine:
         with self._lock:
             self._last_used_ts = time.monotonic()
             try:
-                seg_iter, info = self._model.transcribe(
-                    audio,
-                    language=lang_arg,
-                    beam_size=2,
-                    vad_filter=True,
-                    condition_on_previous_text=False,
-                )
-                segments = []
-                texts = []
-                for seg in seg_iter:
-                    t = str(seg.text or "").strip()
-                    if t:
-                        texts.append(t)
-                        segments.append(
-                            {
-                                "start": round(float(seg.start), 2),
-                                "end": round(float(seg.end), 2),
-                                "text": t,
-                            }
-                        )
-                detected_lang = getattr(info, "language", "") or (lang_arg or "")
-                return {
-                    "language": detected_lang,
-                    "text": " ".join(texts).strip(),
-                    "segments": segments,
-                }
+                return self._run_transcribe(audio, lang_arg)
             except Exception as exc:
+                # Trên Windows cài PyTorch cu128, ctranslate2 CUDA có thể thiếu cublas64_12.dll -> tự chuyển sang CPU int8
+                if self._active_device.startswith("cuda"):
+                    try:
+                        from faster_whisper import WhisperModel
+
+                        print(f"[Whisper] CUDA lỗi ({exc}) -> tự chuyển sang CPU int8...")
+                        self._model = WhisperModel(
+                            self._settings.whisper_model,
+                            device="cpu",
+                            compute_type="int8",
+                        )
+                        self._active_device = "cpu:int8"
+                        return self._run_transcribe(audio, lang_arg)
+                    except Exception as cpu_exc:
+                        raise ASRError(f"Whisper lỗi khi nhận dạng: {cpu_exc}", status_code=500) from cpu_exc
                 raise ASRError(f"Whisper lỗi khi nhận dạng: {exc}", status_code=500) from exc
