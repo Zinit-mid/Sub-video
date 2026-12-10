@@ -37,6 +37,16 @@ body {
   color: #94a3b8;
 }
 
+.version-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #5eead4;
+  background: rgba(20, 184, 166, 0.14);
+  border: 1px solid rgba(94, 234, 212, 0.3);
+  border-radius: 999px;
+  padding: 1px 6px;
+}
+
 .header-right {
   display: flex;
   align-items: center;

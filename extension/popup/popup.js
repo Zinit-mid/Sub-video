@@ -1,6 +1,10 @@
 // Popup 2 lớp + Đa ngôn ngữ giao diện tiện ích (9 ngôn ngữ)
 
 const uiLangSelect = document.getElementById("uiLang");
+const appVersionEl = document.getElementById("appVersion");
+if (appVersionEl && chrome.runtime && typeof chrome.runtime.getManifest === "function") {
+  appVersionEl.textContent = `v${chrome.runtime.getManifest().version}`;
+}
 const apiStatus = document.getElementById("apiStatus");
 const targetLangSelect = document.getElementById("targetLang");
 const bilingualToggle = document.getElementById("bilingualToggle");
