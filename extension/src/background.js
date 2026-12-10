@@ -1203,16 +1203,19 @@ async function handleAsrChunk(tabId, wavBase64) {
     return;
   }
   asrBusy = true;
-  let slowTimer = setTimeout(() => {
-    if (whisperTabId === tabId) {
-      chrome.tabs
-        .sendMessage(tabId, {
-          type: "SUBVIDEO_LIVE_CAPTION",
-          info: "Whisper đang tải/nạp mô hình nhận dạng giọng nói lần đầu (chỉ mất 1 lần)...",
-        })
-        .catch(() => {});
-    }
-  }, 3000);
+  let slowTimer =
+    liveSeqCounter === 0
+      ? setTimeout(() => {
+          if (whisperTabId === tabId && liveSeqCounter === 0) {
+            chrome.tabs
+              .sendMessage(tabId, {
+                type: "SUBVIDEO_LIVE_CAPTION",
+                info: "Whisper đang tải/nạp mô hình nhận dạng giọng nói lần đầu (chỉ mất 1 lần)...",
+              })
+              .catch(() => {});
+          }
+        }, 3000)
+      : null;
   try {
     const bytes = base64ToUint8Array(wavBase64);
     const asrRes = await callLocalServer("/asr?language=auto", {
