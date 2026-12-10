@@ -8,6 +8,7 @@ let activeStream = null;
 let audioCtx = null;
 let processorNode = null;
 let sourceNode = null;
+let silentGainNode = null;
 let currentTabId = null;
 
 let pcmChunks = [];
@@ -86,6 +87,12 @@ function stopCapture() {
     } catch (_e) {}
     processorNode = null;
   }
+  if (silentGainNode) {
+    try {
+      silentGainNode.disconnect();
+    } catch (_e) {}
+    silentGainNode = null;
+  }
   if (sourceNode) {
     try {
       sourceNode.disconnect();
@@ -126,17 +133,22 @@ async function startCapture(streamId, tabId) {
   });
 
   audioCtx = new AudioContext();
+  if (audioCtx.state === "suspended") {
+    try {
+      await audioCtx.resume();
+    } catch (_e) {}
+  }
   sourceNode = audioCtx.createMediaStreamSource(activeStream);
   // Nối thẳng ra loa để người dùng vẫn nghe tiếng video bình thường
   sourceNode.connect(audioCtx.destination);
 
   processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
   sourceNode.connect(processorNode);
-  // Nối qua gain 0 tới destination để ScriptProcessor luôn chạy mà không tạo tiếng vọng
-  const silentGain = audioCtx.createGain();
-  silentGain.gain.value = 0;
-  processorNode.connect(silentGain);
-  silentGain.connect(audioCtx.destination);
+  // Giữ silentGainNode ở phạm vi module để không bị GC ngắt luồng thu âm
+  silentGainNode = audioCtx.createGain();
+  silentGainNode.gain.value = 0;
+  processorNode.connect(silentGainNode);
+  silentGainNode.connect(audioCtx.destination);
 
   const samplesPerChunk = Math.round(audioCtx.sampleRate * CHUNK_SECONDS);
 
