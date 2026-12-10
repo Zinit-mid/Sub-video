@@ -11,7 +11,7 @@
   bottom: 64px;
   transform: translateX(-50%);
   max-width: 82%;
-  z-index: 2147483640;
+  z-index: 2147483647 !important;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -21,7 +21,7 @@
 }
 
 .sv-overlay-generic {
-  bottom: 54px;
+  bottom: 96px;
 }
 
 .html5-video-player.ytp-autohide .sv-overlay {

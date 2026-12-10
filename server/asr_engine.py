@@ -217,9 +217,12 @@ class WhisperEngine:
                     }
                 )
         detected_lang = getattr(info, "language", "") or (lang_arg or "")
+        joined = " ".join(texts).strip()
+        if joined:
+            print(f"[Whisper] ({detected_lang}): {joined[:90]}")
         return {
             "language": detected_lang,
-            "text": " ".join(texts).strip(),
+            "text": joined,
             "segments": segments,
         }
 
