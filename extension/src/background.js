@@ -79,6 +79,11 @@ const TARGET_LANGUAGES = {
   th: { name: "Thai", native: "ภาษาไทย (Tiếng Thái)", unit: "ký tự", ratePerSec: 12.0 },
 };
 
+const GUMROAD_PRODUCT_ID = "Vk4IbRd0NGFDvRNnIWfL0Q==";
+const GUMROAD_CHECKOUT_URL = "https://minhloi5.gumroad.com/l/subvideo-pro?wanted=true";
+const FREE_TARGET_LANGS = new Set(["vi", "en"]);
+const MAX_LICENSE_USES = 5;
+
 const DEFAULT_SETTINGS = {
   provider: "gemini",
   apiKey: "",
@@ -100,6 +105,7 @@ const DEFAULT_SETTINGS = {
   serverPort: 18765,
   serverToken: "",
   vieneuVoice: "",
+  proLicense: null,
 };
 
 const DB_NAME = "SubVideoCacheDB";
@@ -297,18 +303,39 @@ async function getSettings() {
 
   const primary = apiProfiles.find((p) => p.apiKey) || apiProfiles[0];
 
+  const rawLic = stored.proLicense && typeof stored.proLicense === "object" ? stored.proLicense : null;
+  const isPro = Boolean(rawLic && rawLic.active && rawLic.key);
+  const proLicense = isPro
+    ? {
+        active: true,
+        key: String(rawLic.key),
+        keyMasked: String(rawLic.keyMasked || maskLicenseKey(rawLic.key)),
+        email: String(rawLic.email || ""),
+        verifiedAt: Number(rawLic.verifiedAt) || 0,
+        uses: Number(rawLic.uses) || 1,
+      }
+    : null;
+
+  const rawTargetLang = TARGET_LANGUAGES[stored.targetLang] ? stored.targetLang : "vi";
+  const effectiveTargetLang = isPro || FREE_TARGET_LANGS.has(rawTargetLang) ? rawTargetLang : "vi";
+
   return {
     provider: primary.provider,
     apiKey: primary.apiKey,
     model: primary.model,
     customBaseUrl: primary.customBaseUrl,
     apiProfiles,
-    targetLang: TARGET_LANGUAGES[stored.targetLang] ? stored.targetLang : "vi",
-    bilingual: Boolean(stored.bilingual),
+    uiLang: TARGET_LANGUAGES[stored.uiLang] ? stored.uiLang : "vi",
+    targetLang: effectiveTargetLang,
+    translationStyle: ["auto", "movie", "vlog", "formal"].includes(stored.translationStyle)
+      ? stored.translationStyle
+      : "auto",
+    bilingual: isPro ? Boolean(stored.bilingual) : false,
     glossary: Array.isArray(stored.glossary) ? stored.glossary : [],
-    prefetchMode: ["1m", "5m", "full"].includes(stored.prefetchMode) ? stored.prefetchMode : "1m",
+    prefetchMode:
+      isPro && ["1m", "5m", "full"].includes(stored.prefetchMode) ? stored.prefetchMode : "1m",
     enabled: Boolean(stored.enabled),
-    dubbingEnabled: Boolean(stored.dubbingEnabled),
+    dubbingEnabled: isPro ? Boolean(stored.dubbingEnabled) : false,
     dubVolume: stored.dubVolume !== undefined ? Number(stored.dubVolume) : DEFAULT_SETTINGS.dubVolume,
     duckRatio: stored.duckRatio !== undefined ? Number(stored.duckRatio) : DEFAULT_SETTINGS.duckRatio,
     baseSpeed: stored.baseSpeed !== undefined ? Number(stored.baseSpeed) : DEFAULT_SETTINGS.baseSpeed,
@@ -316,7 +343,106 @@ async function getSettings() {
     serverPort: Number(stored.serverPort) || DEFAULT_SETTINGS.serverPort,
     serverToken: typeof stored.serverToken === "string" ? stored.serverToken.trim() : "",
     vieneuVoice: typeof stored.vieneuVoice === "string" ? stored.vieneuVoice.trim() : "",
+    isPro,
+    proLicense,
   };
+}
+
+function maskLicenseKey(rawKey) {
+  const clean = String(rawKey || "").trim();
+  if (clean.length <= 12) return "••••";
+  return `${clean.slice(0, 8)}-••••-${clean.slice(-8)}`;
+}
+
+async function verifyGumroadKey(rawKey, { incrementUses = true } = {}) {
+  const licenseKey = String(rawKey || "").trim();
+  if (!licenseKey || licenseKey.length < 8) {
+    return { ok: false, error: "Vui lòng nhập đúng mã License Key nhận từ Gumroad." };
+  }
+
+  const form = new URLSearchParams();
+  form.set("product_id", GUMROAD_PRODUCT_ID);
+  form.set("license_key", licenseKey);
+  form.set("increment_uses_count", incrementUses ? "true" : "false");
+
+  let resp;
+  try {
+    resp = await fetch("https://api.gumroad.com/v2/licenses/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      networkError: true,
+      error: `Không kết nối được máy chủ xác thực Gumroad: ${err.message || err}`,
+    };
+  }
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch (_e) {
+    return { ok: false, error: `Phản hồi từ Gumroad không hợp lệ (HTTP ${resp.status}).` };
+  }
+
+  if (!data || !data.success) {
+    return {
+      ok: false,
+      invalid: true,
+      error: (data && data.message) || "Mã License Key không hợp lệ hoặc không thuộc SubVideo Pro.",
+    };
+  }
+
+  const purchase = data.purchase || {};
+  if (purchase.refunded || purchase.chargebacked || purchase.disputed) {
+    return {
+      ok: false,
+      invalid: true,
+      error: "Mã License Key này đã bị hoàn tiền hoặc vô hiệu hóa.",
+    };
+  }
+
+  const uses = Number(data.uses) || 1;
+  if (incrementUses && uses > MAX_LICENSE_USES) {
+    return {
+      ok: false,
+      invalid: true,
+      error: `Mã License Key đã vượt quá giới hạn kích hoạt (${MAX_LICENSE_USES} thiết bị).`,
+    };
+  }
+
+  const licenseObj = {
+    active: true,
+    key: licenseKey,
+    keyMasked: maskLicenseKey(licenseKey),
+    email: String(purchase.email || ""),
+    verifiedAt: Date.now(),
+    uses,
+  };
+  await chrome.storage.local.set({ proLicense: licenseObj });
+  return { ok: true, isPro: true, proLicense: licenseObj };
+}
+
+async function refreshProLicenseIfNeeded() {
+  try {
+    const stored = await chrome.storage.local.get(["proLicense"]);
+    const lic = stored.proLicense;
+    if (!lic || !lic.active || !lic.key) return;
+    const ageMs = Date.now() - (Number(lic.verifiedAt) || 0);
+    if (ageMs < 24 * 60 * 60 * 1000) return;
+
+    const res = await verifyGumroadKey(lic.key, { incrementUses: false });
+    if (!res.ok && res.invalid) {
+      await chrome.storage.local.set({
+        proLicense: null,
+        bilingual: false,
+        dubbingEnabled: false,
+        prefetchMode: "1m",
+      });
+    }
+  } catch (_e) {}
 }
 
 function resolveProfileConfig(profile) {
@@ -508,7 +634,7 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
 }
 
 async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) {
-  const activeProfiles = (cfg.apiProfiles || [])
+  let activeProfiles = (cfg.apiProfiles || [])
     .map((p) => resolveProfileConfig(p))
     .filter((p) => p.apiKey && p.baseUrl && p.model);
 
@@ -516,8 +642,12 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     return {
       ok: false,
       status: 0,
-      error: "Chưa nhập API key dịch trong popup tiện ích SubVideo Việt.",
+      error: "Chưa nhập API key dịch trong popup tiện ích SubVideo.",
     };
+  }
+
+  if (!cfg.isPro && activeProfiles.length > 1) {
+    activeProfiles = activeProfiles.slice(0, 1);
   }
 
   const now = Date.now();
@@ -669,9 +799,13 @@ async function handleTranslate(payload) {
     return { ok: false, error: "Thiếu dữ liệu phụ đề cần dịch." };
   }
 
-  const targetLang = TARGET_LANGUAGES[payload.target_lang]
+  const requestedLang = TARGET_LANGUAGES[payload.target_lang]
     ? payload.target_lang
     : cfg.targetLang || "vi";
+  if (!cfg.isPro && !FREE_TARGET_LANGS.has(requestedLang)) {
+    return { ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR };
+  }
+  const targetLang = requestedLang;
   const translationStyle = ["auto", "movie", "vlog", "formal"].includes(payload.translation_style)
     ? payload.translation_style
     : cfg.translationStyle || "auto";
@@ -993,6 +1127,9 @@ async function callLocalServer(
 
 // --- 3. Tiêm script cho trang web khác (Mốc 3.1) & Quản lý Whisper (Mốc 3.2) ---
 
+const PRO_REQUIRED_ERROR =
+  "Tính năng này dành cho SubVideo Pro ($2.99 trọn đời). Mở popup tiện ích để nâng cấp hoặc nhập License Key.";
+
 async function injectGenericIntoTab(tab) {
   if (!tab || !tab.id || !tab.url) {
     return { ok: false, error: "Không xác định được tab hiện tại." };
@@ -1005,6 +1142,10 @@ async function injectGenericIntoTab(tab) {
   }
   if (isYouTubeUrl(tab.url)) {
     return { ok: true, isYouTube: true };
+  }
+  const cfg = await getSettings();
+  if (!cfg.isPro) {
+    return { ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR };
   }
 
   try {
@@ -1078,6 +1219,10 @@ async function startWhisperForTab(tab) {
       ok: false,
       error: "Không hỗ trợ Whisper trên Netflix / trang chống sao chép (DRM) hoặc trang hệ thống.",
     };
+  }
+  const cfg = await getSettings();
+  if (!cfg.isPro) {
+    return { ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR };
   }
 
   // Kiểm tra máy chủ cục bộ + tự cài faster-whisper nếu chưa có
@@ -1251,6 +1396,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     switch (msg.type) {
       case "SUBVIDEO_GET_SETTINGS": {
+        void refreshProLicenseIfNeeded();
         const settings = await getSettings();
         const cachedVideos = await idbStats();
         sendResponse({
@@ -1258,6 +1404,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           settings,
           providers: PROVIDERS,
           targetLanguages: TARGET_LANGUAGES,
+          freeTargetLangs: Array.from(FREE_TARGET_LANGS),
+          checkoutUrl: GUMROAD_CHECKOUT_URL,
           cachedVideos,
           whisperActive: Boolean(whisperTabId),
           whisperTabId,
@@ -1266,7 +1414,32 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
 
+      case "SUBVIDEO_ACTIVATE_PRO": {
+        const res = await verifyGumroadKey(msg.licenseKey, { incrementUses: true });
+        if (res.ok) {
+          const settings = await getSettings();
+          sendResponse({ ...res, settings });
+        } else {
+          sendResponse(res);
+        }
+        return;
+      }
+
+      case "SUBVIDEO_DEACTIVATE_PRO": {
+        await chrome.storage.local.set({
+          proLicense: null,
+          bilingual: false,
+          dubbingEnabled: false,
+          prefetchMode: "1m",
+        });
+        const settings = await getSettings();
+        sendResponse({ ok: true, settings });
+        return;
+      }
+
       case "SUBVIDEO_SAVE_SETTINGS": {
+        const cur = await getSettings();
+        const isPro = Boolean(cur.isPro);
         const next = {};
         if (Array.isArray(msg.apiProfiles)) {
           const cleaned = msg.apiProfiles
@@ -1290,23 +1463,29 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           next.uiLang = msg.uiLang;
         }
         if (typeof msg.targetLang === "string" && TARGET_LANGUAGES[msg.targetLang]) {
-          next.targetLang = msg.targetLang;
-          if (msg.targetLang !== "vi") {
+          if (isPro || FREE_TARGET_LANGS.has(msg.targetLang)) {
+            next.targetLang = msg.targetLang;
+          }
+          if ((next.targetLang || cur.targetLang) !== "vi") {
             next.dubbingEnabled = false;
           }
         }
         if (typeof msg.translationStyle === "string" && ["auto", "movie", "vlog", "formal"].includes(msg.translationStyle)) {
           next.translationStyle = msg.translationStyle;
         }
-        if (typeof msg.bilingual === "boolean") next.bilingual = msg.bilingual;
+        if (typeof msg.bilingual === "boolean") {
+          next.bilingual = isPro ? msg.bilingual : false;
+        }
         if (Array.isArray(msg.glossary)) {
           next.glossary = msg.glossary.map((s) => String(s).trim()).filter(Boolean);
         }
         if (typeof msg.prefetchMode === "string" && ["1m", "5m", "full"].includes(msg.prefetchMode)) {
-          next.prefetchMode = msg.prefetchMode;
+          next.prefetchMode = isPro ? msg.prefetchMode : "1m";
         }
         if (typeof msg.enabled === "boolean") next.enabled = msg.enabled;
-        if (typeof msg.dubbingEnabled === "boolean") next.dubbingEnabled = msg.dubbingEnabled;
+        if (typeof msg.dubbingEnabled === "boolean") {
+          next.dubbingEnabled = isPro ? msg.dubbingEnabled : false;
+        }
         if (msg.dubVolume !== undefined) next.dubVolume = Number(msg.dubVolume);
         if (msg.duckRatio !== undefined) next.duckRatio = Number(msg.duckRatio);
         if (msg.baseSpeed !== undefined) next.baseSpeed = Number(msg.baseSpeed);
@@ -1377,7 +1556,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (active.length === 0) {
           sendResponse({
             ok: false,
-            error: "Chưa nhập API key dịch trong popup SubVideo Việt (bấm icon tiện ích trên Chrome).",
+            error: "Chưa nhập API key dịch trong popup SubVideo (bấm icon tiện ích trên Chrome).",
           });
           return;
         }
@@ -1465,6 +1644,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "SUBVIDEO_TTS": {
+        const cfg = await getSettings();
+        if (!cfg.isPro) {
+          sendResponse({ ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR });
+          return;
+        }
         sendResponse(
           await callLocalServer("/tts", {
             method: "POST",
@@ -1476,6 +1660,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "SUBVIDEO_PREVIEW_VOICE": {
+        const cfg = await getSettings();
+        if (!cfg.isPro) {
+          sendResponse({ ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR });
+          return;
+        }
         const ttsRes = await callLocalServer("/tts/preview", {
           method: "POST",
           jsonBody: { voice: String(msg.voice || "").trim() || null },

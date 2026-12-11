@@ -9,10 +9,11 @@
   <header class="header">
     <div class="brand">
       <h1>SubVideo</h1>
-      <span id="appVersion" class="version-tag">v0.3.2</span>
+      <span id="appVersion" class="version-tag">v0.4.0</span>
       <span class="subtitle" data-i18n="appSubtitle">Phụ đề &amp; Lồng tiếng</span>
     </div>
     <div class="header-right">
+      <button type="button" id="openGuideBtn" class="btn-guide" data-i18n="btnGuide" data-i18n-title="btnGuideTitle" title="Mở hướng dẫn chi tiết tất cả tính năng">? Hướng dẫn</button>
       <select id="uiLang" class="ui-lang-select" data-i18n-title="uiLangTitle" title="Ngôn ngữ hiển thị tiện ích">
         <option value="vi">VI · Tiếng Việt</option>
         <option value="en">EN · English</option>
@@ -45,16 +46,16 @@
     </label>
 
     <label class="switch-row">
-      <span data-i18n="bilingualLabel">Phụ đề song ngữ (hiện cả gốc + dịch)</span>
+      <span class="label-with-tag"><span data-i18n="bilingualLabel">Phụ đề song ngữ (hiện cả gốc + dịch)</span><span class="pro-tag" data-pro-tag>PRO</span></span>
       <input type="checkbox" id="bilingualToggle" />
     </label>
 
     <div class="quick-actions">
-      <button type="button" id="activateSiteBtn" class="btn-secondary" data-i18n="btnTranslateSite">
-        Dịch trang web này
+      <button type="button" id="activateSiteBtn" class="btn-secondary">
+        <span data-i18n="btnTranslateSite">Dịch trang web này</span><span class="pro-tag" data-pro-tag>PRO</span>
       </button>
-      <button type="button" id="whisperBtn" class="btn-secondary" data-i18n="btnWhisperStart">
-        Video không phụ đề
+      <button type="button" id="whisperBtn" class="btn-secondary">
+        <span data-i18n="btnWhisperStart">Video không phụ đề</span><span class="pro-tag" data-pro-tag>PRO</span>
       </button>
     </div>
     <p id="pageActionMsg" class="hint-info hidden"></p>
@@ -89,7 +90,7 @@
   <!-- 3. LỒNG TIẾNG TIẾNG VIỆT (VIENEU-TTS) -->
   <section class="card" id="dubCard">
     <div class="row-between section-head">
-      <strong data-i18n="dubSectionTitle">Lồng tiếng Tiếng Việt</strong>
+      <strong class="label-with-tag"><span data-i18n="dubSectionTitle">Lồng tiếng Tiếng Việt</span><span class="pro-tag" data-pro-tag>PRO</span></strong>
       <span id="stVieneu" class="badge">...</span>
     </div>
 
@@ -133,13 +134,56 @@
     </div>
   </section>
 
-  <!-- 4. CÀI ĐẶT NÂNG CAO (THU GỌN MẶC ĐỊNH) -->
+  <!-- 4. BẢN QUYỀN SUBVIDEO PRO -->
+  <section class="card pro-card" id="proCard">
+    <div class="row-between section-head">
+      <strong data-i18n="proTitle">SubVideo Pro</strong>
+      <span id="proBadge" class="badge" data-i18n="proBadgeFree">Miễn phí</span>
+    </div>
+
+    <div id="proFreeBox">
+      <p class="pro-desc" data-i18n="proDescFree">
+        Mở khóa Song ngữ, 9 ngôn ngữ, mọi trang web, Whisper nghe tiếng, Lồng tiếng Việt &amp; nhiều API dự phòng ($2.99 trọn đời).
+      </p>
+      <div class="inline-row" style="margin-bottom: 6px;">
+        <a
+          id="proCheckoutLink"
+          href="https://minhloi5.gumroad.com/l/subvideo-pro?wanted=true"
+          target="_blank"
+          rel="noopener"
+          class="btn-pro-buy"
+          data-i18n="proBtnBuy"
+        >★ Mua Pro ($2.99) ↗</a>
+      </div>
+      <div class="inline-row">
+        <input
+          type="text"
+          id="proKeyInput"
+          data-i18n-placeholder="proKeyPlaceholder"
+          placeholder="Dán License Key từ Gumroad..."
+          autocomplete="off"
+        />
+        <button type="button" id="proActivateBtn" class="btn-primary" data-i18n="proBtnActivate">Kích hoạt</button>
+      </div>
+    </div>
+
+    <div id="proActiveBox" class="hidden">
+      <div class="row-between">
+        <span id="proMaskedKey" class="pro-key-masked"></span>
+        <button type="button" id="proDeactivateBtn" class="btn-secondary" data-i18n="proBtnDeactivate">Gỡ bản quyền</button>
+      </div>
+    </div>
+
+    <p id="proMsg" class="hint-info hidden"></p>
+  </section>
+
+  <!-- 5. CÀI ĐẶT NÂNG CAO (THU GỌN MẶC ĐỊNH) -->
   <details class="card advanced-card" id="advancedDetails">
     <summary class="advanced-summary" data-i18n="advancedSummary">Cài đặt nâng cao</summary>
 
     <form id="advancedForm" class="advanced-body">
       <div class="row-between section-head">
-        <strong data-i18n="multiApiTitle">Nhiều API dự phòng (tự chuyển khi quá tải)</strong>
+        <strong class="label-with-tag"><span data-i18n="multiApiTitle">Nhiều API dự phòng (tự chuyển khi quá tải)</span><span class="pro-tag" data-pro-tag>PRO</span></strong>
         <button type="button" id="addProfileBtn" class="btn-link" data-i18n="btnAddApi">+ Thêm API</button>
       </div>
       <div id="profilesList" class="profiles-list"></div>
@@ -155,7 +199,7 @@
       </label>
 
       <label class="field">
-        <span data-i18n="prefetchLabel">Chế độ dịch trước</span>
+        <span class="label-with-tag"><span data-i18n="prefetchLabel">Chế độ dịch trước</span><span class="pro-tag" data-pro-tag>PRO</span></span>
         <select id="prefetchMode">
           <option value="1m" data-i18n="prefetch1m">1 phút (tiết kiệm, mặc định)</option>
           <option value="5m" data-i18n="prefetch5m">5 phút (tua mượt hơn)</option>

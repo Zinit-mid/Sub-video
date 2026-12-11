@@ -28,6 +28,7 @@
     baseSpeed: 1.0,
     offsetMs: 0,
     vieneuVoice: "",
+    isPro: false,
   };
 
   function tr(key) {
@@ -242,8 +243,13 @@
   }
 
   async function toggleDubbing() {
+    if (!settings.isPro) {
+      window.SubVideoOverlay.setDubState(false, "idle");
+      window.SubVideoOverlay.setStatus(tr("stProRequired"), { autoHideMs: 4500 });
+      return;
+    }
     if ((settings.targetLang || "vi") !== "vi") {
-      window.SubVideoOverlay.setStatus("Lồng tiếng VieNeu-TTS hiện chỉ hỗ trợ khi dịch sang Tiếng Việt.", {
+      window.SubVideoOverlay.setStatus(tr("stDubOnlyVi"), {
         autoHideMs: 3500,
       });
       return;
@@ -299,6 +305,12 @@
   }
 
   function handleBilingualChange(nextBilingual) {
+    if (!settings.isPro && nextBilingual) {
+      settings.bilingual = false;
+      window.SubVideoOverlay.setTuning({ bilingual: false });
+      window.SubVideoOverlay.setStatus(tr("stProRequired"), { autoHideMs: 4500 });
+      return;
+    }
     settings.bilingual = Boolean(nextBilingual);
     lastRenderedKey = "";
     renderCurrentSubtitle();
@@ -959,6 +971,19 @@
       apiChanged = true;
     }
     if (changes.customBaseUrl) apiChanged = true;
+    if (changes.proLicense) {
+      const lic = changes.proLicense.newValue;
+      settings.isPro = Boolean(lic && lic.active && lic.key);
+      if (!settings.isPro) {
+        settings.bilingual = false;
+        settings.dubbingEnabled = false;
+        audioSync.setEnabled(false);
+        window.SubVideoOverlay.setDubState(false, "idle");
+        window.SubVideoOverlay.setTuning({ bilingual: false });
+        lastRenderedKey = "";
+        renderCurrentSubtitle();
+      }
+    }
     if (changes.uiLang) {
       settings.uiLang = String(changes.uiLang.newValue || "vi");
       window.SubVideoOverlay.setUiLang(settings.uiLang);

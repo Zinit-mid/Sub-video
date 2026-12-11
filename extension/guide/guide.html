@@ -1,0 +1,648 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SubVideo — Hướng dẫn sử dụng chi tiết</title>
+  <link rel="stylesheet" href="guide.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="logo-dot">▶</span>
+        <div>
+          <div class="brand-row">
+            <strong>SubVideo</strong>
+            <span id="guideVersion" class="version-pill">v0.4.0</span>
+          </div>
+          <p class="brand-sub" data-guide-i18n="topSubtitle">Hướng dẫn sử dụng đầy đủ mọi tính năng</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <input
+          type="search"
+          id="guideSearch"
+          class="search-input"
+          placeholder="Tìm tính năng, nút bấm, lỗi..."
+          autocomplete="off"
+        />
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" id="langViBtn" class="lang-btn active">Tiếng Việt</button>
+          <button type="button" id="langEnBtn" class="lang-btn">English</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="sidebar">
+      <nav class="toc" id="tocNav">
+        <p class="toc-title" data-lang="vi">Mục lục</p>
+        <p class="toc-title hidden" data-lang="en">Contents</p>
+        <a href="#quickstart" class="toc-link" data-toc="quickstart">
+          <span data-lang="vi">1. Bắt đầu nhanh (2 phút)</span>
+          <span class="hidden" data-lang="en">1. Quick Start (2 mins)</span>
+        </a>
+        <a href="#free-vs-pro" class="toc-link" data-toc="free-vs-pro">
+          <span data-lang="vi">2. Miễn phí vs Pro &amp; Kích hoạt</span>
+          <span class="hidden" data-lang="en">2. Free vs Pro &amp; Activation</span>
+        </a>
+        <a href="#youtube-controls" class="toc-link" data-toc="youtube-controls">
+          <span data-lang="vi">3. Điều khiển trên YouTube</span>
+          <span class="hidden" data-lang="en">3. YouTube Controls &amp; Tuning</span>
+        </a>
+        <a href="#api-failover" class="toc-link" data-toc="api-failover">
+          <span data-lang="vi">4. API dịch &amp; Dự phòng đa API</span>
+          <span class="hidden" data-lang="en">4. Translation APIs &amp; Failover</span>
+        </a>
+        <a href="#quality-cache" class="toc-link" data-toc="quality-cache">
+          <span data-lang="vi">5. Xưng hô, Thuật ngữ &amp; Cache</span>
+          <span class="hidden" data-lang="en">5. Style, Glossary, Prefetch &amp; Cache</span>
+        </a>
+        <a href="#generic-sites" class="toc-link" data-toc="generic-sites">
+          <span data-lang="vi">6. Dịch trang web ngoài YouTube</span>
+          <span class="hidden" data-lang="en">6. Non-YouTube HTML5 Sites</span>
+        </a>
+        <a href="#whisper" class="toc-link" data-toc="whisper">
+          <span data-lang="vi">7. Video không phụ đề (Whisper)</span>
+          <span class="hidden" data-lang="en">7. Live Listen (Whisper)</span>
+        </a>
+        <a href="#dubbing" class="toc-link" data-toc="dubbing">
+          <span data-lang="vi">8. Lồng tiếng Việt (VieNeu-TTS)</span>
+          <span class="hidden" data-lang="en">8. Vietnamese Voice Dubbing</span>
+        </a>
+        <a href="#faq" class="toc-link" data-toc="faq">
+          <span data-lang="vi">9. Xử lý sự cố &amp; Quyền riêng tư</span>
+          <span class="hidden" data-lang="en">9. Troubleshooting &amp; Privacy</span>
+        </a>
+      </nav>
+    </aside>
+
+    <main class="content" id="guideContent">
+      <div id="noSearchResult" class="empty-search hidden">
+        <span data-lang="vi">Không tìm thấy mục nào khớp với từ khóa. Hãy thử từ khóa ngắn hơn (ví dụ: Gemini, Whisper, Pro, Cache, Lồng tiếng).</span>
+        <span class="hidden" data-lang="en">No sections matched your search. Try a shorter keyword (e.g., Gemini, Whisper, Pro, Cache, Voice).</span>
+      </div>
+
+      <!-- SECTION 1: QUICK START -->
+      <section class="guide-section" id="quickstart" data-section="quickstart">
+        <div data-lang="vi">
+          <h2>1. Bắt đầu nhanh trong 2 phút</h2>
+          <p class="lead">
+            SubVideo giúp bạn xem video đa ngôn ngữ với phụ đề dịch theo đúng ngữ cảnh, không dịch máy khô cứng, và hỗ trợ lồng tiếng Tiếng Việt chạy trực tiếp trên máy.
+          </p>
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-num">Bước 1</div>
+              <h3>Ghim SubVideo lên Chrome</h3>
+              <p>Bấm biểu tượng mảnh ghép <strong>Extensions</strong> ở góc phải trên Chrome → bấm nút <strong>Pin (Ghim)</strong> cạnh <strong>SubVideo</strong> để luôn mở nhanh chỉ bằng 1 click.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">Bước 2</div>
+              <h3>Lấy &amp; lưu 1 API key miễn phí</h3>
+              <p>Mở Popup SubVideo → bấm <strong>Lấy API key ▾</strong> → chọn <strong>Gemini (Miễn phí)</strong> hoặc <strong>Groq (Nhanh, miễn phí)</strong> để tạo key → dán vào ô API và bấm <strong>Lưu</strong> đến khi thấy nhãn xanh <strong>Sẵn sàng</strong>.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">Bước 3</div>
+              <h3>Mở YouTube &amp; bấm Dịch</h3>
+              <p>Chọn <strong>Dịch sang ngôn ngữ</strong> (Tiếng Việt / English ở bản Miễn phí) → mở bất kỳ video YouTube nào → bấm nút <strong>Dịch</strong> ngay trên thanh điều khiển phía dưới video.</p>
+            </div>
+          </div>
+          <div class="callout tip">
+            <strong>Mẹo:</strong> Bạn có thể kéo thả trực tiếp dòng phụ đề trên màn hình để đặt cao hay thấp tùy thích (ví dụ sát mép dưới để không che nhân vật).
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>1. Quick Start in 2 Minutes</h2>
+          <p class="lead">
+            SubVideo translates video subtitles with natural context in Chrome using your own API key, and optionally adds offline Vietnamese voice dubbing and live Whisper transcription.
+          </p>
+          <div class="steps-grid">
+            <div class="step-card">
+              <div class="step-num">Step 1</div>
+              <h3>Pin SubVideo to Toolbar</h3>
+              <p>Click the <strong>Extensions</strong> puzzle icon in Chrome's top-right corner and click <strong>Pin</strong> next to <strong>SubVideo</strong> for 1-click access.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">Step 2</div>
+              <h3>Add a Free API Key</h3>
+              <p>Open the popup → click <strong>Get API key ▾</strong> → create a free key from <strong>Gemini</strong> or <strong>Groq</strong> → paste it into the API input and click <strong>Save</strong> until the green <strong>Ready</strong> badge appears.</p>
+            </div>
+            <div class="step-card">
+              <div class="step-num">Step 3</div>
+              <h3>Open YouTube &amp; Click Translate</h3>
+              <p>Choose your target language (Vietnamese or English on the Free plan) → open any YouTube video → click <strong>Translate</strong> right on the player control bar.</p>
+            </div>
+          </div>
+          <div class="callout tip">
+            <strong>Tip:</strong> You can drag the subtitle bar directly on top of the video to reposition it anywhere vertically.
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 2: FREE VS PRO -->
+      <section class="guide-section" id="free-vs-pro" data-section="free-vs-pro">
+        <div data-lang="vi">
+          <h2>2. So sánh bản Miễn phí vs SubVideo Pro &amp; Cách kích hoạt</h2>
+          <p class="lead">
+            Bản Miễn phí đáp ứng trọn vẹn nhu cầu xem phụ đề YouTube sang Tiếng Việt hoặc Tiếng Anh. Nâng cấp <strong>SubVideo Pro ($2.99 trả 1 lần trọn đời)</strong> để mở khóa toàn bộ công cụ nâng cao.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tính năng</th>
+                  <th>Miễn phí (Free)</th>
+                  <th>SubVideo Pro ($2.99 trọn đời)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>Dịch phụ đề trên YouTube</td>
+                  <td><span class="yes">✓</span> Tiếng Việt &amp; English</td>
+                  <td><span class="yes">✓</span> Cả 9 ngôn ngữ (Việt, Anh, Nhật, Hàn, Trung, Pháp, Đức, Tây Ban Nha, Thái)</td>
+                </tr>
+                <tr>
+                  <td>Phụ đề song ngữ (Gốc + Dịch)</td>
+                  <td><span class="no">—</span> Chỉ 1 dòng dịch</td>
+                  <td><span class="yes">✓</span> Bật/tắt 2 dòng cùng lúc</td>
+                </tr>
+                <tr>
+                  <td>Dịch trang web ngoài YouTube (HTML5)</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Hỗ trợ trình phát HTML5 chuẩn</td>
+                </tr>
+                <tr>
+                  <td>Nghe tiếng tạo phụ đề (Whisper)</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Cho video không có CC / livestream</td>
+                </tr>
+                <tr>
+                  <td>Lồng tiếng Tiếng Việt (VieNeu-TTS)</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Đọc đồng bộ + tự giảm âm gốc</td>
+                </tr>
+                <tr>
+                  <td>Số lượng API key</td>
+                  <td>1 API chính</td>
+                  <td><span class="yes">✓</span> Không giới hạn API dự phòng tự chuyển</td>
+                </tr>
+                <tr>
+                  <td>Chế độ dịch trước (Prefetch)</td>
+                  <td>1 phút tiếp theo</td>
+                  <td><span class="yes">✓</span> 1 phút / 5 phút / Cả video</td>
+                </tr>
+                <tr>
+                  <td>Phong cách xưng hô, Thuật ngữ, Cache &amp; Chỉnh chữ</td>
+                  <td><span class="yes">✓</span> Đầy đủ</td>
+                  <td><span class="yes">✓</span> Đầy đủ</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>Cách mua &amp; kích hoạt SubVideo Pro</h3>
+          <ol class="doc-list">
+            <li>Mở Popup SubVideo → tìm khung <strong>SubVideo Pro</strong> → bấm nút vàng <strong>★ Mua Pro ($2.99) ↗</strong> (hoặc mở trang thanh toán Gumroad chính thức).</li>
+            <li>Thanh toán 1 lần ($2.99). Ngay sau khi thanh toán xong, Gumroad sẽ hiển thị <strong>License Key</strong> trên màn hình và gửi bản sao về email của bạn.</li>
+            <li>Dán License Key vào ô <strong>Dán License Key từ Gumroad...</strong> trong Popup → bấm <strong>Kích hoạt</strong>.</li>
+            <li>Trạng thái chuyển sang nhãn xanh <strong>Pro đã kích hoạt</strong> ngay lập tức và đồng bộ sang mọi tab YouTube đang mở.</li>
+          </ol>
+          <div class="callout info">
+            <strong>Giới hạn thiết bị:</strong> Mỗi License Key cho phép kích hoạt tối đa <strong>5 trình duyệt/máy tính</strong>. Nếu bạn đổi máy mới, hãy bấm nút <strong>Gỡ bản quyền</strong> trên máy cũ trước khi kích hoạt máy mới. Lưu ý: phí $2.99 là phần mềm tiện ích; nếu dùng LLM API trả phí (OpenAI/Claude), bạn dùng bằng key riêng của mình (hoặc dùng Gemini/Groq miễn phí).
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>2. Free vs SubVideo Pro Comparison &amp; Activation</h2>
+          <p class="lead">
+            The Free tier covers YouTube subtitle translation to Vietnamese or English with 1 API key. Upgrade to <strong>SubVideo Pro ($2.99 one-time lifetime)</strong> to unlock every advanced capability.
+          </p>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Feature</th>
+                  <th>Free</th>
+                  <th>SubVideo Pro ($2.99 lifetime)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>YouTube subtitle translation</td>
+                  <td><span class="yes">✓</span> Vietnamese &amp; English</td>
+                  <td><span class="yes">✓</span> All 9 languages (VI, EN, JA, KO, ZH, FR, DE, ES, TH)</td>
+                </tr>
+                <tr>
+                  <td>Bilingual mode (Original + Translated)</td>
+                  <td><span class="no">—</span> Translated line only</td>
+                  <td><span class="yes">✓</span> Dual clean lines</td>
+                </tr>
+                <tr>
+                  <td>Non-YouTube HTML5 video sites</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Standard HTML5 video players</td>
+                </tr>
+                <tr>
+                  <td>Live Listen (Whisper) for videos without CC</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Local tab audio transcription</td>
+                </tr>
+                <tr>
+                  <td>Vietnamese Voice Dubbing (VieNeu-TTS)</td>
+                  <td><span class="no">—</span></td>
+                  <td><span class="yes">✓</span> Synced local speech + auto ducking</td>
+                </tr>
+                <tr>
+                  <td>API Keys</td>
+                  <td>1 primary API key</td>
+                  <td><span class="yes">✓</span> Unlimited backup keys with auto-failover</td>
+                </tr>
+                <tr>
+                  <td>Prefetch Window</td>
+                  <td>1 minute</td>
+                  <td><span class="yes">✓</span> 1 minute / 5 minutes / Full video</td>
+                </tr>
+                <tr>
+                  <td>Tone/Pronoun Styles, Glossary, Local Cache, Font &amp; Drag Position</td>
+                  <td><span class="yes">✓</span> Full</td>
+                  <td><span class="yes">✓</span> Full</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <h3>How to Purchase &amp; Activate SubVideo Pro</h3>
+          <ol class="doc-list">
+            <li>Open the SubVideo popup → locate the <strong>SubVideo Pro</strong> card → click <strong>★ Get Pro ($2.99) ↗</strong>.</li>
+            <li>Complete the one-time $2.99 Gumroad checkout. Your <strong>License Key</strong> appears immediately on screen and is emailed to you.</li>
+            <li>Paste the License Key into the popup field and click <strong>Activate</strong>.</li>
+            <li>The badge turns green (<strong>Pro active</strong>) and unlocks Pro controls on open tabs immediately.</li>
+          </ol>
+          <div class="callout info">
+            <strong>Device Limit:</strong> Up to <strong>5 activations per key</strong>. Click <strong>Deactivate</strong> before switching computers to keep your usage clean. Note: You still bring your own LLM API key (Gemini and Groq offer generous free tiers).
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: YOUTUBE CONTROLS -->
+      <section class="guide-section" id="youtube-controls" data-section="youtube-controls">
+        <div data-lang="vi">
+          <h2>3. Thanh điều khiển trên YouTube &amp; Tùy chỉnh giao diện phụ đề</h2>
+          <p class="lead">
+            Khi mở bất kỳ video YouTube nào, SubVideo tự gắn các nút điều khiển gọn gàng ngay trên thanh trình phát cùng khung phụ đề nổi sạch đẹp (không đóng khung hộp che hình).
+          </p>
+          <div class="feature-grid">
+            <div class="feature-card">
+              <h3>Nút Dịch</h3>
+              <p>Bật hoặc tắt hiển thị phụ đề do SubVideo dịch. Tự động lấy track phụ đề chuẩn của YouTube (ưu tiên phụ đề gốc do tác giả upload, sau đó tới phụ đề tự động ASR) rồi ghép câu thông minh trước khi dịch.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Nút Song ngữ <span class="badge-pro">PRO</span></h3>
+              <p>Hiển thị đồng thời <strong>2 dòng</strong>: dòng phụ đề gốc ở trên và bản dịch ở dưới, cả hai chỉ dùng chữ viền bóng nổi rõ trên video mà không có hộp đen bao quanh.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Nút Đọc <span class="badge-pro">PRO</span></h3>
+              <p>Bật giọng đọc Tiếng Việt (VieNeu-TTS). Khi giọng đọc phát ra, SubVideo tự giảm nhỏ âm lượng video gốc (<em>ducking</em>) để bạn nghe rõ tiếng Việt mà vẫn giữ không khí nền.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Nút ⚙ (Cài đặt nhanh)</h3>
+              <p>Mở bảng chỉnh nhanh ngay cạnh trình phát gồm:</p>
+              <ul>
+                <li><strong>Phong cách xưng hô</strong>: Tự động / Phim / Vlog / Học thuật.</li>
+                <li><strong>Cỡ chữ &amp; vị trí dọc</strong>: phóng to thu nhỏ phụ đề phù hợp màn hình lớn hoặc laptop.</li>
+                <li><strong>Tinh chỉnh lồng tiếng</strong>: tốc độ đọc cơ bản, âm lượng đọc, mức giảm tiếng gốc, độ lệch thời gian (ms).</li>
+              </ul>
+            </div>
+          </div>
+          <div class="callout warn">
+            <strong>Lưu ý về phụ đề gốc YouTube:</strong> Khi bật SubVideo, tiện ích tự ẩn phụ đề mặc định của YouTube để hai dòng chữ không đè lên nhau. Nếu bạn tắt nút <strong>Dịch</strong>, trình phát trở về bình thường.
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>3. YouTube Player Controls &amp; Subtitle Styling</h2>
+          <p class="lead">
+            SubVideo mounts clean controls directly onto the YouTube control bar alongside a borderless, crisp subtitle overlay.
+          </p>
+          <div class="feature-grid">
+            <div class="feature-card">
+              <h3>Translate Button</h3>
+              <p>Toggles SubVideo subtitle translation on or off. It prioritizes creator-uploaded captions (falling back to auto-generated tracks) and merges fragmented captions into natural sentences before translating.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Bilingual Button <span class="badge-pro">PRO</span></h3>
+              <p>Shows two clean lines (original source text on top, translated line below) with text-shadow readability and no heavy dark box.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Dubbing Button <span class="badge-pro">PRO</span></h3>
+              <p>Turns on synchronized Vietnamese speech via VieNeu-TTS and automatically lowers original video volume while each sentence plays.</p>
+            </div>
+            <div class="feature-card">
+              <h3>⚙ Quick Tune Panel</h3>
+              <p>Adjust live without leaving the video:</p>
+              <ul>
+                <li><strong>Translation Style</strong>: Auto context / Movie / Vlog / Formal.</li>
+                <li><strong>Font Size &amp; Vertical Position</strong> (or drag the subtitle directly).</li>
+                <li><strong>Dubbing Tuning</strong>: base speech speed, dub volume, ducking ratio, and sync offset (ms).</li>
+              </ul>
+            </div>
+          </div>
+          <div class="callout warn">
+            <strong>Native Captions:</strong> While SubVideo is enabled, native YouTube captions are suppressed so lines never overlap. Toggling <strong>Translate</strong> off restores normal playback.
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 4: API & FAILOVER -->
+      <section class="guide-section" id="api-failover" data-section="api-failover">
+        <div data-lang="vi">
+          <h2>4. Cấu hình API dịch &amp; Tự động chuyển API dự phòng</h2>
+          <p class="lead">
+            SubVideo chạy trực tiếp bằng API key của chính bạn (không qua máy chủ trung gian của bên thứ ba), nhờ vậy nhanh hơn, bảo mật hơn và không bị nghẽn chung với người khác.
+          </p>
+          <h3>Các nhà cung cấp được hỗ trợ</h3>
+          <ul class="doc-list">
+            <li><strong>Google Gemini</strong> (<code>AIza...</code>) — Gợi ý số 1: có hạn mức miễn phí hàng ngày, hiểu ngữ cảnh tiếng Việt rất tự nhiên.</li>
+            <li><strong>Groq</strong> (<code>gsk_...</code>) — Tốc độ phản hồi cực nhanh, có gói miễn phí phù hợp vừa nghe vừa dịch trực tiếp.</li>
+            <li><strong>OpenRouter</strong> (<code>sk-or-...</code>) — Tập hợp nhiều model (có nhiều model miễn phí <code>:free</code>).</li>
+            <li><strong>Anthropic Claude</strong> (<code>sk-ant-...</code>), <strong>OpenAI</strong>, <strong>DeepSeek</strong>, hoặc <strong>Custom URL</strong> (mọi endpoint tương thích chuẩn OpenAI như LM Studio / Ollama cục bộ).</li>
+          </ul>
+          <p>
+            Khi bạn dán key vào ô nhanh trong Popup và bấm <strong>Lưu</strong>, SubVideo tự nhận diện đúng nhà cung cấp và tự chạy kiểm tra kết nối ngay.
+          </p>
+
+          <h3>Thêm nhiều API dự phòng <span class="badge-pro">PRO</span></h3>
+          <ol class="doc-list">
+            <li>Mở mục <strong>Cài đặt nâng cao</strong> ở cuối Popup → bấm <strong>+ Thêm API</strong>.</li>
+            <li>Chọn nhà cung cấp thứ 2 (ví dụ #1 là Gemini, #2 là Groq, #3 là OpenRouter) và nhập key + model tương ứng.</li>
+            <li>Dùng nút <strong>▲ / ▼</strong> để sắp xếp thứ tự ưu tiên → bấm <strong>Lưu &amp; Kiểm tra tất cả</strong>.</li>
+            <li>Khi xem video dài, nếu API #1 chạm giới hạn lượt/phút (lỗi 429) hoặc tạm lỗi mạng, SubVideo <strong>tự động chuyển sang API #2</strong> trong nền ngay lập tức.</li>
+          </ol>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>4. Translation APIs &amp; Automatic Multi-API Failover</h2>
+          <p class="lead">
+            SubVideo sends subtitle batches directly from your Chrome browser to your chosen LLM provider — no third-party relay server, low latency, and full privacy.
+          </p>
+          <h3>Supported Providers</h3>
+          <ul class="doc-list">
+            <li><strong>Google Gemini</strong> (<code>AIza...</code>) — Top pick: generous free tier and natural phrasing.</li>
+            <li><strong>Groq</strong> (<code>gsk_...</code>) — Ultra-fast inference with a free tier ideal for live captions.</li>
+            <li><strong>OpenRouter</strong> (<code>sk-or-...</code>) — Multi-model gateway with free-tier models.</li>
+            <li><strong>Anthropic Claude</strong> (<code>sk-ant-...</code>), <strong>OpenAI</strong>, <strong>DeepSeek</strong>, and <strong>Custom OpenAI-compatible URL</strong> (such as local Ollama or LM Studio).</li>
+          </ul>
+          <p>
+            Paste your key into the quick box and click <strong>Save</strong>: SubVideo automatically detects the provider from the key prefix and verifies connectivity.
+          </p>
+
+          <h3>Adding Backup Failover Profiles <span class="badge-pro">PRO</span></h3>
+          <ol class="doc-list">
+            <li>Expand <strong>Advanced settings</strong> at the bottom of the popup → click <strong>+ Add API</strong>.</li>
+            <li>Add a second/third provider (e.g., #1 Gemini, #2 Groq, #3 OpenRouter) and reorder priority with <strong>▲ / ▼</strong>.</li>
+            <li>Click <strong>Save &amp; Test All</strong>. If API #1 hits rate limits (HTTP 429) or quota errors during playback, SubVideo seamlessly fails over to API #2.</li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- SECTION 5: QUALITY, GLOSSARY, PREFETCH, CACHE -->
+      <section class="guide-section" id="quality-cache" data-section="quality-cache">
+        <div data-lang="vi">
+          <h2>5. Phong cách dịch, Thuật ngữ giữ nguyên, Dịch trước &amp; Cache</h2>
+          <div class="feature-grid">
+            <div class="feature-card">
+              <h3>Phong cách dịch &amp; xưng hô</h3>
+              <p>Chọn giữa 4 chế độ để AI xưng hô đúng ngữ cảnh thay vì luôn dịch máy là "bạn / tôi":</p>
+              <ul>
+                <li><strong>Tự động theo ngữ cảnh</strong>: linh hoạt theo nội dung video.</li>
+                <li><strong>Phim / Hội thoại</strong>: ưu tiên cặp anh–em, anh–tôi, cậu–tớ, bác–cháu...</li>
+                <li><strong>Vlog / Chia sẻ</strong>: thân thiện kiểu mình – mọi người / anh em.</li>
+                <li><strong>Học thuật / Tin tức</strong>: trang trọng kiểu tôi – quý vị / các bạn.</li>
+              </ul>
+            </div>
+            <div class="feature-card">
+              <h3>Tên riêng &amp; thuật ngữ giữ nguyên</h3>
+              <p>Nhập danh sách từ khóa chuyên ngành, tên nhân vật, tên công cụ (mỗi dòng 1 từ, vd: <code>VRAM</code>, <code>Manifest V3</code>, <code>Gojo</code>) vào <strong>Cài đặt nâng cao</strong>. AI sẽ giữ nguyên các từ này ở mọi câu dịch.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Chế độ dịch trước (Prefetch)</h3>
+              <ul>
+                <li><strong>1 phút (Miễn phí)</strong>: chỉ dịch trước 60 giây quanh vị trí bạn đang xem để tiết kiệm tối đa lượt API.</li>
+                <li><strong>5 phút <span class="badge-pro">PRO</span></strong>: tua tới trước mượt mà không phải chờ.</li>
+                <li><strong>Cả video <span class="badge-pro">PRO</span></strong>: dịch ngầm toàn bộ video ngay khi bật.</li>
+              </ul>
+            </div>
+            <div class="feature-card">
+              <h3>Bộ nhớ đệm cục bộ (Cache)</h3>
+              <p>Mọi câu đã dịch được lưu vào <strong>IndexedDB</strong> trên trình duyệt. Khi xem lại video cũ, phụ đề hiện ra ngay lập tức mà <strong>không tốn API</strong>. Nếu bạn mới đổi ngôn ngữ dịch, đổi phong cách xưng hô hoặc sửa bảng thuật ngữ, hãy bấm <strong>Xóa cache</strong> ở cuối Cài đặt nâng cao.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>5. Translation Style, Glossary, Prefetch &amp; Cache</h2>
+          <div class="feature-grid">
+            <div class="feature-card">
+              <h3>Tone &amp; Pronoun Style</h3>
+              <p>Avoid robotic literal pronouns with 4 modes:</p>
+              <ul>
+                <li><strong>Auto (Context-aware)</strong>: adapts dynamically to speakers and tone.</li>
+                <li><strong>Movie / Dialogue</strong>: natural interpersonal pronouns.</li>
+                <li><strong>Vlog / Casual</strong>: warm conversational tone.</li>
+                <li><strong>Academic / News</strong>: formal, crisp terminology.</li>
+              </ul>
+            </div>
+            <div class="feature-card">
+              <h3>Glossary (Keep Proper Nouns Unchanged)</h3>
+              <p>List technical terms, product names, or character names (one per line) in <strong>Advanced settings</strong> so the translator leaves them intact.</p>
+            </div>
+            <div class="feature-card">
+              <h3>Prefetch Window</h3>
+              <ul>
+                <li><strong>1 minute (Free)</strong>: translates 60 seconds ahead to save API quota.</li>
+                <li><strong>5 minutes <span class="badge-pro">PRO</span></strong>: smoother scrubbing forward.</li>
+                <li><strong>Full video <span class="badge-pro">PRO</span></strong>: translates the entire video in the background.</li>
+              </ul>
+            </div>
+            <div class="feature-card">
+              <h3>Local Cache (IndexedDB)</h3>
+              <p>Translated lines are stored locally in Chrome's IndexedDB so rewatching uses zero API calls. Click <strong>Clear cache</strong> inside Advanced settings if you want to re-translate with a new style or glossary.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 6: GENERIC SITES -->
+      <section class="guide-section" id="generic-sites" data-section="generic-sites">
+        <div data-lang="vi">
+          <h2>6. Dịch phụ đề trên các trang web ngoài YouTube <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            Ngoài YouTube, SubVideo Pro hỗ trợ các trang học trực tuyến, Vimeo, trang tin tức hoặc bất kỳ trang web nào phát video HTML5 có track phụ đề (<code>&lt;track&gt;</code> / WebVTT).
+          </p>
+          <ol class="doc-list">
+            <li>Mở tab trang web chứa video bạn muốn xem và cho video phát thử.</li>
+            <li>Mở Popup SubVideo → bấm nút <strong>Dịch trang web này</strong>.</li>
+            <li>Nếu trang có track phụ đề HTML5, bảng điều khiển nhỏ của SubVideo sẽ xuất hiện ở góc dưới trình duyệt cùng lớp phụ đề dịch mượt mà.</li>
+          </ol>
+          <div class="callout warn">
+            <strong>Những trường hợp KHÔNG thể lấy phụ đề văn bản tự động:</strong>
+            <ul>
+              <li><strong>Nền tảng DRM/EME chống sao chép</strong> (như Netflix, Disney+, Amazon Prime Video...): trình duyệt mã hóa luồng phát và SubVideo chủ động chặn để tôn trọng bảo vệ bản quyền.</li>
+              <li><strong>Video chỉ có chữ dính chết vào ảnh (Hardsub) hoặc không có file phụ đề</strong>: trình duyệt không thể "đọc chữ từ ảnh video", nhưng bạn có thể chuyển sang tính năng <strong>Nghe tiếng tạo phụ đề (Whisper)</strong> ở mục 7 ngay bên dưới!</li>
+            </ul>
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>6. Translating Subtitles on Non-YouTube Sites <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            With SubVideo Pro, you can inject the subtitle overlay into standard HTML5 video pages (online courses, Vimeo, embedded players with WebVTT tracks).
+          </p>
+          <ol class="doc-list">
+            <li>Open the video page and start playback.</li>
+            <li>Open the SubVideo popup → click <strong>Translate this page</strong>.</li>
+            <li>If the HTML5 player exposes caption tracks, SubVideo mounts a floating mini-controller and begins translating.</li>
+          </ol>
+          <div class="callout warn">
+            <strong>Limitations to Know:</strong>
+            <ul>
+              <li><strong>DRM/EME Protected Platforms</strong> (such as Netflix, Disney+, Prime Video): intentionally blocked and unsupported.</li>
+              <li><strong>Hardcoded / burned-in subtitles or no caption track</strong>: when no text track exists, use <strong>Live Listen (Whisper)</strong> in Section 7 instead!</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 7: WHISPER -->
+      <section class="guide-section" id="whisper" data-section="whisper">
+        <div data-lang="vi">
+          <h2>7. Nghe tiếng tạo phụ đề cho video không có phụ đề (Whisper) <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            Dành cho livestream, bài giảng, hoặc video chưa có bất kỳ phụ đề CC nào: SubVideo thu âm thanh phát ra từ chính tab trình duyệt, nhận diện giọng nói ngoại tuyến bằng Whisper rồi dịch ngay sang ngôn ngữ bạn chọn.
+          </p>
+          <ol class="doc-list">
+            <li>Đảm bảo bạn đã cài đặt &amp; kết nối <strong>Công cụ giọng đọc &amp; Whisper cục bộ</strong> (xem mục 8).</li>
+            <li>Mở tab có video đang phát âm thanh → mở Popup SubVideo → bấm <strong>Video không phụ đề</strong>.</li>
+            <li>Nút chuyển sang màu đỏ (<strong>Dừng nghe tiếng</strong>) và khung phụ đề sẽ hiện chữ vừa nghe — vừa dịch trực tiếp theo từng đoạn.</li>
+          </ol>
+          <div class="callout tip">
+            <strong>Mẹo nghe mượt hơn:</strong> Với video nói nhanh chưa có phụ đề sẵn, bạn có thể tạm dừng video khoảng 15–30 giây đầu sau khi nhấn phát vài giây nếu muốn đợi máy bắt nhịp ngữ cảnh, hoặc đảm bảo âm lượng video đủ rõ (không bị mute tab). Toàn bộ âm thanh chỉ đi tới <code>127.0.0.1</code> trên máy bạn.
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>7. Live Listen (Whisper) for Videos Without Subtitles <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            For livestreams or videos lacking CC tracks, SubVideo captures audio from the active tab, transcribes speech locally via Whisper on <code>127.0.0.1</code>, and translates it into live captions.
+          </p>
+          <ol class="doc-list">
+            <li>Install and connect the local Windows companion tool (Section 8).</li>
+            <li>Open the tab playing audio → open SubVideo popup → click <strong>Live Listen (Whisper)</strong>.</li>
+            <li>The button turns red (<strong>Stop Live Listen</strong>) and transcribed + translated subtitles appear live on screen.</li>
+          </ol>
+          <div class="callout tip">
+            <strong>Tip:</strong> Keep the tab unmuted so audio is clear. Captured audio never leaves your computer (127.0.0.1 only).
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 8: VIENEU DUBBING -->
+      <section class="guide-section" id="dubbing" data-section="dubbing">
+        <div data-lang="vi">
+          <h2>8. Lồng tiếng Tiếng Việt ngoại tuyến (VieNeu-TTS) <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            Thay vì dùng giọng đọc robot khô cứng, SubVideo Pro tích hợp bộ lồng tiếng Việt <strong>VieNeu-TTS</strong> chạy trực tiếp trên máy tính Windows của bạn — hoàn toàn miễn phí theo từng phút đọc, không giới hạn ký tự.
+          </p>
+          <ol class="doc-list">
+            <li>Chuyển <strong>Dịch sang ngôn ngữ</strong> trong Popup thành <strong>Tiếng Việt</strong> (lồng tiếng chỉ hỗ trợ khi dịch sang Tiếng Việt).</li>
+            <li>Ở thẻ <strong>Lồng tiếng Tiếng Việt</strong>, nếu thấy nút <strong>⬇ Tải công cụ giọng đọc</strong>: bấm để tải bộ cài Windows <code>SubVideo-Voice-Setup.exe</code> (tải &amp; cài 1 lần duy nhất; ở lần chạy đầu bộ cài sẽ tải sẵn model giọng nói cục bộ).</li>
+            <li>Sau khi cài xong, công cụ tự chạy nền và kết nối tự động qua Native Messaging. Bấm nút <strong>↻</strong> trong Popup để thấy danh sách giọng đọc (ví dụ <em>Hải Đăng</em>).</li>
+            <li>Chọn giọng bạn thích → bấm <strong>▶ Nghe thử</strong> để kiểm tra loa.</li>
+            <li>Khi xem video trên YouTube hoặc trang HTML5, bấm nút <strong>Đọc</strong> trên thanh điều khiển để bật lồng tiếng đồng bộ.</li>
+          </ol>
+          <div class="callout info">
+            <strong>Nếu cần kết nối thủ công:</strong> Trường hợp bản quyền Extension ID thay đổi hoặc trình duyệt chưa ghép cặp tự động, hãy mở cửa sổ ứng dụng SubVideo Voice Server, sao chép dòng <strong>Token</strong> dán vào <strong>Token máy chủ cục bộ</strong> (hoặc chép <strong>Extension ID</strong> trong Cài đặt nâng cao theo hướng dẫn của ứng dụng).
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>8. Offline Vietnamese Voice Dubbing (VieNeu-TTS) <span class="badge-pro">PRO</span></h2>
+          <p class="lead">
+            SubVideo Pro pairs with a local Windows VieNeu-TTS companion app to generate natural Vietnamese voice-over locally on your machine with zero per-minute TTS fees.
+          </p>
+          <ol class="doc-list">
+            <li>Set <strong>Translate subtitles to</strong> to <strong>Tiếng Việt (Vietnamese)</strong>.</li>
+            <li>In the <strong>Vietnamese Voice Dubbing</strong> card, click <strong>⬇ Download Voice Tool</strong> to install <code>SubVideo-Voice-Setup.exe</code> once (the first launch downloads the local voice model).</li>
+            <li>The companion connects automatically over Chrome Native Messaging on <code>127.0.0.1</code>. Click <strong>↻</strong> in the popup to refresh voices.</li>
+            <li>Pick a voice and click <strong>▶ Preview</strong>, then enable <strong>Dub</strong> on the video player bar.</li>
+          </ol>
+          <div class="callout info">
+            <strong>Manual Pairing:</strong> If native pairing does not auto-connect, copy the Token shown in the local voice server window into <strong>Local server token</strong> inside the popup.
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 9: FAQ & PRIVACY -->
+      <section class="guide-section" id="faq" data-section="faq">
+        <div data-lang="vi">
+          <h2>9. Xử lý sự cố thường gặp &amp; Quyền riêng tư</h2>
+          <div class="faq-list">
+            <details open class="faq-item">
+              <summary>Đã lưu API key nhưng YouTube vẫn chưa hiện phụ đề?</summary>
+              <p>Hãy kiểm tra: (1) Bạn đã bấm nút <strong>Dịch</strong> trên thanh video YouTube chưa; (2) Video đó có phụ đề CC hoặc bật được tự động tạo phụ đề của YouTube không; (3) Thử tải lại trang YouTube bằng <code>F5</code> sau khi cập nhật tiện ích.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Đang xem bị đứng phụ đề hoặc báo lỗi 429 / Quota?</summary>
+              <p>API miễn phí của nhà cung cấp giới hạn số lượt gọi trong 1 phút. Bạn có thể đợi 20–30 giây hoặc (với bản Pro) thêm 1–2 API key từ Groq / OpenRouter trong <strong>Cài đặt nâng cao</strong> để tự động chuyển dự phòng.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Muốn dịch lại video theo phong cách hoặc bảng thuật ngữ mới?</summary>
+              <p>Bản dịch cũ đang nằm trong Cache. Mở <strong>Cài đặt nâng cao → Xóa cache</strong> rồi tắt/bật lại nút <strong>Dịch</strong>.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Bộ cài giọng đọc tải xong báo Chưa kết nối?</summary>
+              <p>Mở lại SubVideo Voice từ Start Menu Windows để đảm bảo máy chủ cục bộ đang chạy ở cổng <code>18765</code>, sau đó quay lại Popup bấm <strong>↻ / Thử lại</strong>.</p>
+            </details>
+            <details class="faq-item">
+              <summary>SubVideo có thu thập dữ liệu hay key của tôi không?</summary>
+              <p><strong>Không.</strong> Mọi cài đặt, API key và phụ đề cache chỉ nằm trong trình duyệt Chrome của bạn. Âm thanh Whisper &amp; lồng tiếng chỉ chạy nội bộ tại <code>127.0.0.1</code>. Kết nối tới <code>api.gumroad.com</code> chỉ xảy ra khi bạn kích hoạt hoặc kiểm tra License Key Pro.</p>
+            </details>
+          </div>
+        </div>
+
+        <div class="hidden" data-lang="en">
+          <h2>9. Troubleshooting &amp; Privacy</h2>
+          <div class="faq-list">
+            <details open class="faq-item">
+              <summary>Subtitles aren't showing on YouTube after saving my API key?</summary>
+              <p>Verify that: (1) the <strong>Translate</strong> button on the YouTube player bar is toggled ON; (2) the video has either creator captions or auto-generated captions; (3) reload the YouTube tab with <code>F5</code> after updating the extension.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Translation pauses with HTTP 429 / rate-limit errors?</summary>
+              <p>Free LLM API keys have per-minute limits. Wait ~30 seconds or (with Pro) add a backup key from Groq / OpenRouter in <strong>Advanced settings</strong> for automatic failover.</p>
+            </details>
+            <details class="faq-item">
+              <summary>How do I re-translate a video after updating Glossary or Style?</summary>
+              <p>Open <strong>Advanced settings → Clear cache</strong>, then toggle <strong>Translate</strong> off and back on.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Local voice server says Not Connected?</summary>
+              <p>Launch SubVideo Voice from the Windows Start Menu so the local companion listens on port <code>18765</code>, then click <strong>↻ / Retry</strong> in the popup.</p>
+            </details>
+            <details class="faq-item">
+              <summary>Does SubVideo collect my API keys or viewing history?</summary>
+              <p><strong>No.</strong> All settings, API keys, and subtitle caches stay locally in Chrome. Audio for Whisper/TTS stays on <code>127.0.0.1</code>. The only license request goes to <code>api.gumroad.com</code> when verifying your Pro key.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="guide.js"></script>
+</body>
+</html>

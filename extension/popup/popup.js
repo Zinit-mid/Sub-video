@@ -1,6 +1,7 @@
 // Popup 2 lớp + Đa ngôn ngữ giao diện tiện ích (9 ngôn ngữ)
 
 const uiLangSelect = document.getElementById("uiLang");
+const openGuideBtn = document.getElementById("openGuideBtn");
 const appVersionEl = document.getElementById("appVersion");
 if (appVersionEl && chrome.runtime && typeof chrome.runtime.getManifest === "function") {
   appVersionEl.textContent = `v${chrome.runtime.getManifest().version}`;
@@ -33,6 +34,18 @@ const quickServerTokenInput = document.getElementById("quickServerToken");
 const quickTokenBtn = document.getElementById("quickTokenBtn");
 const localDetail = document.getElementById("localDetail");
 
+// Pro License
+const proCard = document.getElementById("proCard");
+const proBadge = document.getElementById("proBadge");
+const proFreeBox = document.getElementById("proFreeBox");
+const proCheckoutLink = document.getElementById("proCheckoutLink");
+const proKeyInput = document.getElementById("proKeyInput");
+const proActivateBtn = document.getElementById("proActivateBtn");
+const proActiveBox = document.getElementById("proActiveBox");
+const proMaskedKey = document.getElementById("proMaskedKey");
+const proDeactivateBtn = document.getElementById("proDeactivateBtn");
+const proMsg = document.getElementById("proMsg");
+
 // Advanced
 const advancedForm = document.getElementById("advancedForm");
 const profilesListEl = document.getElementById("profilesList");
@@ -59,6 +72,10 @@ let loadedVoices = [];
 let cachedVideoCount = 0;
 let lastApiState = { kind: "unchecked" };
 let lastLocalState = { kind: "idle" };
+let isPro = false;
+let proLicense = null;
+let freeTargetLangs = new Set(["vi", "en"]);
+let lastValidTargetLang = "vi";
 
 function tr(key, vars = null) {
   return window.SubVideoI18n ? window.SubVideoI18n.t(currentUiLang, key, vars) : key;
@@ -152,6 +169,45 @@ function renderLocalBadge() {
   else setBadge(stVieneu, "...", "");
 }
 
+function renderProState() {
+  document.querySelectorAll("[data-pro-tag]").forEach((el) => {
+    el.classList.toggle("hidden", isPro);
+  });
+
+  Array.from(targetLangSelect.options).forEach((opt) => {
+    if (!opt.dataset.baseLabel) opt.dataset.baseLabel = opt.textContent;
+    const isFree = freeTargetLangs.has(opt.value);
+    opt.textContent = isPro || isFree ? opt.dataset.baseLabel : `${opt.dataset.baseLabel} [PRO]`;
+  });
+
+  Array.from(prefetchModeSelect.options).forEach((opt) => {
+    const key = opt.dataset.i18n;
+    const baseText = key ? tr(key) : opt.textContent;
+    opt.textContent = isPro || opt.value === "1m" ? baseText : `${baseText} [PRO]`;
+  });
+
+  proCard.classList.toggle("pro-active", isPro);
+  if (isPro) {
+    setBadge(proBadge, tr("proBadgeActive"), "ok");
+    proFreeBox.classList.add("hidden");
+    proActiveBox.classList.remove("hidden");
+    proMaskedKey.textContent = (proLicense && proLicense.keyMasked) || "Gumroad Pro";
+  } else {
+    setBadge(proBadge, tr("proBadgeFree"), "warn");
+    proFreeBox.classList.remove("hidden");
+    proActiveBox.classList.add("hidden");
+    proMaskedKey.textContent = "";
+  }
+}
+
+function focusProCard(message) {
+  showBox(proMsg, message || tr("proNeedKeyMsg"), true);
+  proCard.classList.add("pro-highlight");
+  proCard.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (!isPro && proKeyInput) proKeyInput.focus();
+  setTimeout(() => proCard.classList.remove("pro-highlight"), 1800);
+}
+
 function applyUiLanguage(lang) {
   currentUiLang = window.SubVideoI18n ? window.SubVideoI18n.normalizeLang(lang) : "vi";
   document.documentElement.lang = currentUiLang;
@@ -170,6 +226,7 @@ function applyUiLanguage(lang) {
   updateWhisperButton();
   renderApiBadge();
   renderLocalBadge();
+  renderProState();
   populateVoices(loadedVoices, savedVoice);
   cacheInfo.textContent = tr("cacheInfo", { count: cachedVideoCount });
   renderProfiles();
@@ -183,11 +240,12 @@ function updateDubSectionForLang(lang) {
 }
 
 function updateWhisperButton() {
+  const labelEl = whisperBtn.querySelector("span[data-i18n]") || whisperBtn;
   if (whisperActive) {
-    whisperBtn.textContent = tr("btnWhisperStop");
+    labelEl.textContent = tr("btnWhisperStop");
     whisperBtn.classList.add("active-danger");
   } else {
-    whisperBtn.textContent = tr("btnWhisperStart");
+    labelEl.textContent = tr("btnWhisperStart");
     whisperBtn.classList.remove("active-danger");
   }
 }
@@ -422,6 +480,11 @@ async function refreshLocalHealth() {
 
 // --- Sự kiện màn hình chính ---
 
+openGuideBtn.addEventListener("click", () => {
+  const url = chrome.runtime.getURL(`guide/guide.html?lang=${encodeURIComponent(currentUiLang)}`);
+  chrome.tabs.create({ url });
+});
+
 keyLinksToggle.addEventListener("click", () => {
   keyLinksMenu.classList.toggle("hidden");
 });
@@ -436,12 +499,24 @@ uiLangSelect.addEventListener("change", async () => {
 
 targetLangSelect.addEventListener("change", async () => {
   const lang = targetLangSelect.value;
+  if (!isPro && !freeTargetLangs.has(lang)) {
+    targetLangSelect.value = lastValidTargetLang;
+    updateDubSectionForLang(lastValidTargetLang);
+    focusProCard(tr("stProRequired"));
+    return;
+  }
+  lastValidTargetLang = lang;
   updateDubSectionForLang(lang);
   await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", targetLang: lang });
   if (lang === "vi") void refreshLocalHealth();
 });
 
 bilingualToggle.addEventListener("change", async () => {
+  if (!isPro && bilingualToggle.checked) {
+    bilingualToggle.checked = false;
+    focusProCard(tr("stProRequired"));
+    return;
+  }
   await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", bilingual: bilingualToggle.checked });
 });
 
@@ -470,6 +545,12 @@ vieneuVoiceSelect.addEventListener("change", async () => {
 });
 
 previewVoiceBtn.addEventListener("click", async () => {
+  if (!isPro) {
+    showBox(localDetail, tr("stProRequired"), true);
+    focusProCard(tr("stProRequired"));
+    return;
+  }
+
   previewVoiceBtn.disabled = true;
   previewVoiceBtn.textContent = tr("btnPreviewLoading");
   showBox(localDetail, "");
@@ -486,6 +567,7 @@ previewVoiceBtn.addEventListener("click", async () => {
     if (!res.ok || !res.wavBase64) {
       quickTokenBox.classList.toggle("hidden", !res.needsManualToken);
       showBox(localDetail, res.error || tr("previewError"), true);
+      if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
       return;
     }
 
@@ -515,10 +597,16 @@ quickTokenBtn.addEventListener("click", async () => {
 checkLocalBtn.addEventListener("click", () => void refreshLocalHealth());
 
 activateSiteBtn.addEventListener("click", async () => {
+  if (!isPro) {
+    showBox(pageActionMsg, tr("stProRequired"), true);
+    focusProCard(tr("stProRequired"));
+    return;
+  }
   showBox(pageActionMsg, tr("msgActivatingSite"));
   const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC" });
   if (!res.ok) {
     showBox(pageActionMsg, res.error || tr("msgActivateFailed"), true);
+    if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
   } else if (res.isYouTube) {
     showBox(pageActionMsg, tr("msgYouTubeReady"));
   } else {
@@ -527,6 +615,12 @@ activateSiteBtn.addEventListener("click", async () => {
 });
 
 whisperBtn.addEventListener("click", async () => {
+  if (!isPro && !whisperActive) {
+    showBox(pageActionMsg, tr("stProRequired"), true);
+    focusProCard(tr("stProRequired"));
+    return;
+  }
+
   whisperBtn.disabled = true;
   if (whisperActive) {
     await sendMsg({ type: "SUBVIDEO_STOP_WHISPER" });
@@ -542,14 +636,73 @@ whisperBtn.addEventListener("click", async () => {
       showBox(pageActionMsg, tr("msgWhisperRunning"));
     } else {
       showBox(pageActionMsg, res.error || tr("msgWhisperFailed"), true);
+      if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
     }
   }
   whisperBtn.disabled = false;
 });
 
+// --- Bản quyền SubVideo Pro ---
+
+async function activateProKey() {
+  const licenseKey = proKeyInput.value.trim();
+  if (!licenseKey) {
+    showBox(proMsg, tr("proNeedKeyMsg"), true);
+    proKeyInput.focus();
+    return;
+  }
+
+  proActivateBtn.disabled = true;
+  proActivateBtn.textContent = tr("proActivating");
+  showBox(proMsg, "");
+
+  const res = await sendMsg({ type: "SUBVIDEO_ACTIVATE_PRO", licenseKey });
+  if (res.ok && res.settings) {
+    isPro = Boolean(res.settings.isPro);
+    proLicense = res.settings.proLicense || null;
+    proKeyInput.value = "";
+    renderProState();
+    showBox(proMsg, tr("proActivatedMsg"), false);
+  } else {
+    showBox(proMsg, res.error || tr("proNeedKeyMsg"), true);
+  }
+
+  proActivateBtn.disabled = false;
+  proActivateBtn.textContent = tr("proBtnActivate");
+}
+
+proActivateBtn.addEventListener("click", () => void activateProKey());
+proKeyInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    void activateProKey();
+  }
+});
+
+proDeactivateBtn.addEventListener("click", async () => {
+  proDeactivateBtn.disabled = true;
+  const res = await sendMsg({ type: "SUBVIDEO_DEACTIVATE_PRO" });
+  if (res.ok && res.settings) {
+    isPro = false;
+    proLicense = null;
+    bilingualToggle.checked = Boolean(res.settings.bilingual);
+    targetLangSelect.value = res.settings.targetLang || "vi";
+    lastValidTargetLang = freeTargetLangs.has(targetLangSelect.value) ? targetLangSelect.value : "vi";
+    prefetchModeSelect.value = res.settings.prefetchMode || "1m";
+    updateDubSectionForLang(targetLangSelect.value);
+    renderProState();
+    showBox(proMsg, tr("savedMsg"), false);
+  }
+  proDeactivateBtn.disabled = false;
+});
+
 // --- Sự kiện Cài đặt nâng cao ---
 
 addProfileBtn.addEventListener("click", () => {
+  if (!isPro) {
+    focusProCard(tr("stProRequired"));
+    return;
+  }
   const used = new Set(profiles.map((p) => p.provider));
   const nextProv = ["gemini", "groq", "claude", "openai", "deepseek", "openrouter"].find(
     (k) => !used.has(k)
@@ -557,6 +710,13 @@ addProfileBtn.addEventListener("click", () => {
   profiles.push(makeNewProfile(nextProv));
   renderProfiles();
   profilesListEl.scrollTop = profilesListEl.scrollHeight;
+});
+
+prefetchModeSelect.addEventListener("change", () => {
+  if (!isPro && prefetchModeSelect.value !== "1m") {
+    prefetchModeSelect.value = "1m";
+    focusProCard(tr("stProRequired"));
+  }
 });
 
 advancedForm.addEventListener("submit", async (e) => {
@@ -571,9 +731,9 @@ advancedForm.addEventListener("submit", async (e) => {
 
   const saved = await sendMsg({
     type: "SUBVIDEO_SAVE_SETTINGS",
-    apiProfiles: profiles,
+    apiProfiles: isPro ? profiles : profiles.slice(0, 1),
     translationStyle: translationStyleSelect.value,
-    prefetchMode: prefetchModeSelect.value,
+    prefetchMode: isPro ? prefetchModeSelect.value : "1m",
     glossary,
     serverPort: parseInt(serverPortInput.value, 10) || 18765,
     serverToken: serverTokenInput.value.trim(),
@@ -583,6 +743,9 @@ advancedForm.addEventListener("submit", async (e) => {
     if (saved.settings && Array.isArray(saved.settings.apiProfiles)) {
       profiles = saved.settings.apiProfiles.map((p) => ({ ...p }));
       syncQuickKeyFromPrimary();
+    }
+    if (saved.settings) {
+      prefetchModeSelect.value = saved.settings.prefetchMode || "1m";
     }
     quickServerTokenInput.value = serverTokenInput.value.trim();
     advSaveMsg.textContent = tr("savedMsg");
@@ -630,7 +793,17 @@ async function loadInitial() {
   savedVoice = s.vieneuVoice || "";
   cachedVideoCount = res.cachedVideos || 0;
 
+  isPro = Boolean(s.isPro);
+  proLicense = s.proLicense || null;
+  if (Array.isArray(res.freeTargetLangs) && res.freeTargetLangs.length > 0) {
+    freeTargetLangs = new Set(res.freeTargetLangs);
+  }
+  if (res.checkoutUrl && proCheckoutLink) {
+    proCheckoutLink.href = res.checkoutUrl;
+  }
+
   targetLangSelect.value = s.targetLang || "vi";
+  lastValidTargetLang = freeTargetLangs.has(targetLangSelect.value) ? targetLangSelect.value : "vi";
   bilingualToggle.checked = Boolean(s.bilingual);
 
   profiles = Array.isArray(s.apiProfiles) && s.apiProfiles.length > 0
