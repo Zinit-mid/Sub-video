@@ -1225,22 +1225,29 @@ async function startWhisperForTab(tab) {
     return { ok: false, requiresPro: true, error: PRO_REQUIRED_ERROR };
   }
 
-  // Kiểm tra máy chủ cục bộ + tự cài faster-whisper nếu chưa có
-  const health = await callLocalServer("/health");
-  if (!health.ok) {
-    return {
-      ok: false,
-      error: "Cần cài công cụ giọng đọc SubVideo Voice (nút Tải bên dưới) để dùng Nghe tiếng (Whisper).",
-    };
-  }
-  const wh = (health.data && health.data.whisper) || {};
-  if (!wh.installed) {
-    const inst = await callLocalServer("/asr/install", { method: "POST" });
-    if (!inst.ok) {
+  // Ưu tiên Groq BYOK (chạy thẳng trên Chrome, không cần cài công cụ Windows)
+  const groqKey = findGroqApiKey(cfg);
+  let selectedMode = groqKey ? "groq" : "local";
+
+  if (selectedMode === "local") {
+    // Fallback sang máy chủ cục bộ nếu người dùng chưa nhập Groq API key
+    const health = await callLocalServer("/health");
+    if (!health.ok) {
       return {
         ok: false,
-        error: inst.error || "Không tự cài được Whisper. Hãy thử tải lại bộ cài SubVideo Voice mới nhất.",
+        error:
+          "Hãy dán 1 API key Groq miễn phí (gsk_...) để nghe & dịch siêu tốc ngay trên Chrome, hoặc cài công cụ SubVideo Voice cục bộ.",
       };
+    }
+    const wh = (health.data && health.data.whisper) || {};
+    if (!wh.installed) {
+      const inst = await callLocalServer("/asr/install", { method: "POST" });
+      if (!inst.ok) {
+        return {
+          ok: false,
+          error: inst.error || "Không tự cài được Whisper. Hãy nhập Groq API key (miễn phí) hoặc cài lại SubVideo Voice.",
+        };
+      }
     }
   }
 
@@ -1275,17 +1282,221 @@ async function startWhisperForTab(tab) {
   whisperTabId = tab.id;
   whisperTitle = tab.title || "";
   whisperContext = [];
+  whisperAsrMode = selectedMode;
+  lastDisplayedLiveSeq = 0;
 
   try {
-    await chrome.tabs.sendMessage(tab.id, { type: "SUBVIDEO_WHISPER_STATE", active: true });
+    await chrome.tabs.sendMessage(tab.id, {
+      type: "SUBVIDEO_WHISPER_STATE",
+      active: true,
+      mode: selectedMode,
+      vadEngine: started.vadEngine || "silero-v5",
+    });
   } catch (_e) {}
 
-  return { ok: true, active: true, tabId: tab.id };
+  return { ok: true, active: true, tabId: tab.id, mode: selectedMode, vadEngine: started.vadEngine || "silero-v5" };
 }
 
+let whisperAsrMode = "groq";
 let pendingAsrChunk = null;
 let liveSeqCounter = 0;
 let lastDisplayedLiveSeq = 0;
+
+const WHISPER_HALLUCINATION_PATTERNS = [
+  /^[\s.,!?…\-–—~*♪♫()[\]{}]+$/,
+  /^(thank you|thanks)( very much| so much)?( for watching| for listening| for joining)?[.!?\s]*$/i,
+  /^(subtitles?|captions?|translated|transcribed)\s+(by|courtesy of)\b/i,
+  /\bamara\.org\b/i,
+  /^(please\s+)?(like(\s+and)?\s+)?subscribe[.!?\s]*$/i,
+  /^(you|bye|bye-bye|okay|ok|oh|uh|um|hmm|huh|music|applause|laughter)[.!?\s]*$/i,
+  /^(\[|\().*(music|applause|laughter|silence|inaudible|nhạc|vỗ tay).*(\]|\))$/i,
+  /^(cảm ơn (các bạn |mọi người )?(đã xem|đã theo dõi|đã lắng nghe)|hãy đăng ký kênh|phụ đề bởi)[.!?\s]*$/i,
+  /^(ご視聴ありがとうございました|チャンネル登録お願いします|字幕|お疲れ様でした)[。！？.\s]*$/,
+  /^(시청해\s*주셔서\s*감사합니다|구독과\s*좋아요|자막)[.!?\s]*$/,
+  /^(感谢观看|谢谢观看|请订阅|字幕)[。！？.\s]*$/,
+];
+
+function findGroqApiKey(cfg) {
+  const list = Array.isArray(cfg && cfg.apiProfiles) ? cfg.apiProfiles : [];
+  for (const p of list) {
+    const k = String((p && p.apiKey) || "").trim();
+    if (!k) continue;
+    if (p.provider === "groq" || k.startsWith("gsk_")) return k;
+  }
+  return "";
+}
+
+function isWhisperHallucination(rawText, segments) {
+  const text = String(rawText || "").trim();
+  if (!text || text.length < 2) return true;
+
+  // Nếu mọi segment từ Whisper verbose_json đều báo không có tiếng người
+  if (Array.isArray(segments) && segments.length > 0) {
+    const avgNoSpeech =
+      segments.reduce((acc, s) => acc + Number((s && s.no_speech_prob) || 0), 0) / segments.length;
+    if (avgNoSpeech >= 0.78) return true;
+  }
+
+  for (const re of WHISPER_HALLUCINATION_PATTERNS) {
+    if (re.test(text)) return true;
+  }
+
+  // Lọc câu lặp vô nghĩa kiểu "a a a a a" hoặc "Thank you. Thank you. Thank you."
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+  if (words.length >= 4 && new Set(words).size === 1) return true;
+
+  return false;
+}
+
+function normalizeWhisperLangCode(rawLang) {
+  const s = String(rawLang || "").trim().toLowerCase();
+  const map = {
+    vietnamese: "vi",
+    english: "en",
+    japanese: "ja",
+    korean: "ko",
+    chinese: "zh",
+    french: "fr",
+    german: "de",
+    spanish: "es",
+    thai: "th",
+  };
+  return map[s] || s;
+}
+
+async function transcribeWithGroq(groqKey, wavBytes) {
+  const form = new FormData();
+  const blob = new Blob([wavBytes], { type: "audio/wav" });
+  form.append("file", blob, "speech.wav");
+  form.append("model", "whisper-large-v3-turbo");
+  form.append("response_format", "verbose_json");
+  form.append("temperature", "0");
+
+  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${groqKey}` },
+    body: form,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => "");
+    let detail = `Groq Whisper lỗi HTTP ${res.status}`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed && parsed.error && parsed.error.message) detail = parsed.error.message;
+    } catch (_e) {}
+    return { ok: false, status: res.status, error: detail };
+  }
+
+  const data = await res.json();
+  return {
+    ok: true,
+    text: String((data && data.text) || "").trim(),
+    language: normalizeWhisperLangCode(data && data.language),
+    segments: Array.isArray(data && data.segments) ? data.segments : [],
+  };
+}
+
+function buildLiveStreamSystemPrompt(targetLang, cfg) {
+  const langInfo = TARGET_LANGUAGES[targetLang] || TARGET_LANGUAGES.vi;
+  const langName = langInfo.promptName || "Vietnamese";
+  const styleHint =
+    targetLang === "vi"
+      ? "Translate naturally into fluent spoken Vietnamese with context-appropriate pronouns (avoid robotic 'bạn/tôi' unless formal). "
+      : `Translate naturally into fluent spoken ${langName}. `;
+  const glossaryList = Array.isArray(cfg && cfg.glossary) ? cfg.glossary.filter(Boolean) : [];
+  const glossaryNote =
+    glossaryList.length > 0 ? `Keep these terms unchanged: ${glossaryList.slice(0, 20).join(", ")}. ` : "";
+  const recentCtx = whisperContext
+    .slice(-3)
+    .map((c) => `- ${c.orig} => ${c.trans}`)
+    .join("\n");
+  const ctxBlock = recentCtx ? `\nRecent context:\n${recentCtx}\n` : "";
+
+  return (
+    `You are a real-time video subtitle translator. ${styleHint}${glossaryNote}` +
+    `Output ONLY the translated subtitle line in ${langName}, with no quotes, no explanation, and no prefix.${ctxBlock}`
+  );
+}
+
+async function streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg) {
+  const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${groqKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: "llama-3.1-8b-instant",
+      temperature: 0.2,
+      max_tokens: 256,
+      stream: true,
+      messages: [
+        { role: "system", content: buildLiveStreamSystemPrompt(targetLang, cfg) },
+        { role: "user", content: text },
+      ],
+    }),
+  });
+
+  if (!res.ok || !res.body) {
+    return { ok: false, status: res.status };
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let sseBuffer = "";
+  let accumulated = "";
+  let lastPushTs = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!whisperTabId || tabId !== whisperTabId || seq < lastDisplayedLiveSeq) {
+      try {
+        await reader.cancel();
+      } catch (_e) {}
+      return { ok: true, aborted: true };
+    }
+
+    sseBuffer += decoder.decode(value, { stream: true });
+    const lines = sseBuffer.split("\n");
+    sseBuffer = lines.pop() || "";
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const chunk = JSON.parse(payload);
+        const delta =
+          chunk && chunk.choices && chunk.choices[0] && chunk.choices[0].delta
+            ? chunk.choices[0].delta.content
+            : "";
+        if (delta) {
+          accumulated += delta;
+          const now = Date.now();
+          if (now - lastPushTs >= 45) {
+            lastPushTs = now;
+            await chrome.tabs
+              .sendMessage(tabId, {
+                type: "SUBVIDEO_LIVE_CAPTION",
+                source: text,
+                vi: accumulated.trim(),
+                streaming: true,
+                final: false,
+              })
+              .catch(() => {});
+          }
+        }
+      } catch (_e) {}
+    }
+  }
+
+  const finalText = accumulated.trim().replace(/^["'“”]+|["'“”]+$/g, "");
+  if (!finalText) return { ok: false };
+  return { ok: true, text: finalText };
+}
 
 async function translateAndDisplayLive(tabId, seq, text, lang) {
   if (!whisperTabId || tabId !== whisperTabId) return;
@@ -1303,10 +1514,47 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
         type: "SUBVIDEO_LIVE_CAPTION",
         source: text,
         vi: text,
+        streaming: false,
+        final: true,
       });
       return;
     }
 
+    if (seq < lastDisplayedLiveSeq) return;
+    lastDisplayedLiveSeq = seq;
+
+    // Hiển thị ngay câu gốc lên màn hình trong lúc chờ stream bản dịch
+    await chrome.tabs
+      .sendMessage(tabId, {
+        type: "SUBVIDEO_LIVE_CAPTION",
+        source: text,
+        vi: "",
+        streaming: true,
+        final: false,
+      })
+      .catch(() => {});
+
+    // Ưu tiên dịch Streaming siêu tốc bằng Groq llama-3.1-8b-instant
+    const groqKey = findGroqApiKey(cfg);
+    if (groqKey) {
+      const streamRes = await streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg);
+      if (streamRes.aborted || !whisperTabId || tabId !== whisperTabId) return;
+      if (streamRes.ok && streamRes.text) {
+        if (seq < lastDisplayedLiveSeq) return;
+        whisperContext.push({ orig: text, trans: streamRes.text });
+        if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
+        await chrome.tabs.sendMessage(tabId, {
+          type: "SUBVIDEO_LIVE_CAPTION",
+          source: text,
+          vi: streamRes.text,
+          streaming: false,
+          final: true,
+        });
+        return;
+      }
+    }
+
+    // Fallback sang bộ dịch đa API chuẩn nếu không có Groq key hoặc Groq chat tạm lỗi
     const trRes = await handleTranslate({
       video_id: "__live__",
       video_title: whisperTitle,
@@ -1337,6 +1585,8 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
       type: "SUBVIDEO_LIVE_CAPTION",
       source: text,
       vi,
+      streaming: false,
+      final: true,
     });
   } catch (_e) {}
 }
@@ -1350,26 +1600,48 @@ async function handleAsrChunk(tabId, wavBase64) {
   asrBusy = true;
   try {
     const bytes = base64ToUint8Array(wavBase64);
-    const asrRes = await callLocalServer("/asr?language=auto", {
-      method: "POST",
-      binaryBody: bytes,
-    });
-    if (!whisperTabId || tabId !== whisperTabId) return;
-    if (!asrRes.ok) {
-      await chrome.tabs.sendMessage(tabId, {
-        type: "SUBVIDEO_LIVE_CAPTION",
-        error: asrRes.error || "Whisper lỗi khi nhận dạng.",
+    const cfg = await getSettings();
+    const groqKey = findGroqApiKey(cfg);
+
+    let text = "";
+    let lang = "";
+    let segments = [];
+
+    if (whisperAsrMode === "groq" && groqKey) {
+      const groqRes = await transcribeWithGroq(groqKey, bytes);
+      if (!whisperTabId || tabId !== whisperTabId) return;
+      if (!groqRes.ok) {
+        await chrome.tabs.sendMessage(tabId, {
+          type: "SUBVIDEO_LIVE_CAPTION",
+          error: groqRes.error || "Groq Whisper lỗi khi nhận dạng.",
+        });
+        return;
+      }
+      text = groqRes.text;
+      lang = groqRes.language;
+      segments = groqRes.segments;
+    } else {
+      const asrRes = await callLocalServer("/asr?language=auto", {
+        method: "POST",
+        binaryBody: bytes,
       });
-      return;
+      if (!whisperTabId || tabId !== whisperTabId) return;
+      if (!asrRes.ok) {
+        await chrome.tabs.sendMessage(tabId, {
+          type: "SUBVIDEO_LIVE_CAPTION",
+          error: asrRes.error || "Whisper lỗi khi nhận dạng.",
+        });
+        return;
+      }
+      text = String((asrRes.data && asrRes.data.text) || "").trim();
+      lang = normalizeWhisperLangCode(asrRes.data && asrRes.data.language);
     }
 
-    const text = String((asrRes.data && asrRes.data.text) || "").trim();
-    const lang = String((asrRes.data && asrRes.data.language) || "").toLowerCase();
-    if (!text) return;
+    if (isWhisperHallucination(text, segments)) return;
 
     liveSeqCounter += 1;
     const seq = liveSeqCounter;
-    // Chạy dịch song song để Whisper có thể nhận dạng đoạn 2,5s tiếp theo ngay lập tức
+    // Chạy dịch streaming song song để Silero VAD xử lý câu tiếp theo không bị nghẽn
     void translateAndDisplayLive(tabId, seq, text, lang);
   } catch (_e) {
   } finally {

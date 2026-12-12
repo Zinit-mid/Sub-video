@@ -600,10 +600,12 @@
         window.SubVideoOverlay.setStatus(msg.info, { isError: false });
         return;
       }
-      if (msg.vi) {
+      if (msg.vi || msg.source) {
         window.SubVideoOverlay.clearStatus();
-        window.SubVideoOverlay.setSubtitle(msg.vi, settings.bilingual ? msg.source || "" : "");
-        if (settings.dubbingEnabled && (settings.targetLang || "vi") === "vi") {
+        const mainText = msg.vi || msg.source || "";
+        const subText = msg.vi && (settings.bilingual || msg.streaming) ? msg.source || "" : "";
+        window.SubVideoOverlay.setSubtitle(mainText, subText);
+        if (msg.vi && msg.final !== false && settings.dubbingEnabled && (settings.targetLang || "vi") === "vi") {
           audioSync.enqueueLiveSpeech(`live_${Date.now()}`, msg.vi);
         }
       }

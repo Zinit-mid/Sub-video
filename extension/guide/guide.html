@@ -520,32 +520,32 @@
       <!-- SECTION 7: WHISPER -->
       <section class="guide-section" id="whisper" data-section="whisper">
         <div data-lang="vi">
-          <h2>7. Nghe tiếng tạo phụ đề cho video không có phụ đề (Whisper) <span class="badge-pro">PRO</span></h2>
+          <h2>7. Nghe tiếng tạo phụ đề siêu tốc (Silero VAD + Groq Whisper) <span class="badge-pro">PRO</span></h2>
           <p class="lead">
-            Dành cho livestream, bài giảng, hoặc video chưa có bất kỳ phụ đề CC nào: SubVideo thu âm thanh phát ra từ chính tab trình duyệt, nhận diện giọng nói ngoại tuyến bằng Whisper rồi dịch ngay sang ngôn ngữ bạn chọn.
+            Dành cho livestream, bài giảng, hoặc video chưa có phụ đề CC: SubVideo dùng <strong>Silero VAD</strong> chạy ngay trên Chrome để cắt câu thông minh theo nhịp nghỉ (~350ms), sau đó nhận diện bằng <strong>Groq <code>whisper-large-v3-turbo</code></strong> và dịch <strong>Streaming theo từng từ</strong> bằng <strong><code>llama-3.1-8b-instant</code></strong> — không cần cài công cụ Windows!
           </p>
           <ol class="doc-list">
-            <li>Đảm bảo bạn đã cài đặt &amp; kết nối <strong>Công cụ giọng đọc &amp; Whisper cục bộ</strong> (xem mục 8).</li>
+            <li>Dán 1 <strong>Groq API Key miễn phí</strong> (<code>gsk_...</code>) vào Popup SubVideo (ở API chính hoặc thêm làm API phụ trong Cài đặt nâng cao). <em>(Nếu chưa có Groq key, SubVideo vẫn hỗ trợ dùng máy chủ Whisper cục bộ trên Windows ở mục 8).</em></li>
             <li>Mở tab có video đang phát âm thanh → mở Popup SubVideo → bấm <strong>Video không phụ đề</strong>.</li>
-            <li>Nút chuyển sang màu đỏ (<strong>Dừng nghe tiếng</strong>) và khung phụ đề sẽ hiện chữ vừa nghe — vừa dịch trực tiếp theo từng đoạn.</li>
+            <li>Nút chuyển sang màu đỏ (<strong>Dừng nghe tiếng</strong>): ngay khi người nói ngắt câu, chữ gốc hiện lập tức và bản dịch chạy chữ theo thời gian thực ngay phía trên.</li>
           </ol>
           <div class="callout tip">
-            <strong>Mẹo nghe mượt hơn:</strong> Với video nói nhanh chưa có phụ đề sẵn, bạn có thể tạm dừng video khoảng 15–30 giây đầu sau khi nhấn phát vài giây nếu muốn đợi máy bắt nhịp ngữ cảnh, hoặc đảm bảo âm lượng video đủ rõ (không bị mute tab). Toàn bộ âm thanh chỉ đi tới <code>127.0.0.1</code> trên máy bạn.
+            <strong>Điểm nổi bật:</strong> Silero VAD tự bỏ qua tiếng nhạc nền và lọc các câu ảo giác (như <em>"Thank you for watching"</em>); nếu người nói độc thoại liên tục quá ~4,8 giây không nghỉ, SubVideo tự cắt đoạn để bạn không bao giờ phải đợi lâu.
           </div>
         </div>
 
         <div class="hidden" data-lang="en">
-          <h2>7. Live Listen (Whisper) for Videos Without Subtitles <span class="badge-pro">PRO</span></h2>
+          <h2>7. Ultra-Fast Live Listen (Silero VAD + Groq Whisper) <span class="badge-pro">PRO</span></h2>
           <p class="lead">
-            For livestreams or videos lacking CC tracks, SubVideo captures audio from the active tab, transcribes speech locally via Whisper on <code>127.0.0.1</code>, and translates it into live captions.
+            For livestreams or videos without CC tracks, SubVideo runs <strong>Silero VAD</strong> locally in Chrome to segment speech naturally (~350ms pause), transcribes via <strong>Groq <code>whisper-large-v3-turbo</code></strong>, and streams translations word-by-word via <strong><code>llama-3.1-8b-instant</code></strong> — zero local server required!
           </p>
           <ol class="doc-list">
-            <li>Install and connect the local Windows companion tool (Section 8).</li>
+            <li>Save a free <strong>Groq API Key</strong> (<code>gsk_...</code>) in the SubVideo popup (as primary or backup profile). <em>(Falls back to the local Windows Whisper server if no Groq key is present.)</em></li>
             <li>Open the tab playing audio → open SubVideo popup → click <strong>Live Listen (Whisper)</strong>.</li>
-            <li>The button turns red (<strong>Stop Live Listen</strong>) and transcribed + translated subtitles appear live on screen.</li>
+            <li>The button turns red (<strong>Stop Live Listen</strong>): original speech appears immediately while the translation streams in real time.</li>
           </ol>
           <div class="callout tip">
-            <strong>Tip:</strong> Keep the tab unmuted so audio is clear. Captured audio never leaves your computer (127.0.0.1 only).
+            <strong>Smart Filtering:</strong> Silero VAD skips background music and filters Whisper silence hallucinations; continuous monologues are auto-split every ~4.8s for low latency.
           </div>
         </div>
       </section>

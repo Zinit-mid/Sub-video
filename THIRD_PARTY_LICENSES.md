@@ -16,11 +16,13 @@ Dự án này chỉ sử dụng mã tự viết và các thư viện / mô hình
     - `tokenizers`, `huggingface_hub`: **Apache License 2.0**
   - Lưu ý: Khi phân phối lại bất kỳ thành phần nào của VieNeu-TTS, cần giữ nguyên tệp `LICENSE` và `NOTICE` của dự án gốc `pnnbao97/VieNeu-TTS`.
 
-## 2. Nhận dạng giọng nói cho video không có phụ đề (Whisper — Mốc 3, tùy chọn)
-- **`faster-whisper` (`SYSTRAN/faster-whisper`)**: **MIT License**
+## 2. Nhận dạng giọng nói & Lọc giọng nói cho video không có phụ đề (Silero VAD + Whisper)
+- **`@ricky0123/vad-web` (`extension/offscreen/vendor/bundle.min.js`, `vad.worklet.bundle.min.js`)**: **ISC License**
+- **`onnxruntime-web` (`extension/offscreen/vendor/ort.wasm.min.js`, `ort-wasm-simd-threaded.*`)**: **MIT License**
+- **`Silero VAD v5` (`extension/offscreen/vendor/silero_vad_v5.onnx`)**: **MIT License**
+- **`faster-whisper` (`SYSTRAN/faster-whisper`, máy chủ cục bộ tùy chọn)**: **MIT License**
 - **`ctranslate2`**: **MIT License**
 - **Trọng số mô hình Whisper (`Systran/faster-whisper-small`, chuyển đổi từ OpenAI Whisper)**: **MIT License**
-- **`silero-vad` (tích hợp lọc khoảng lặng trong `faster-whisper`)**: **MIT License**
 
 ## 3. Máy chủ cục bộ (`server/`)
 - `fastapi`: **MIT**

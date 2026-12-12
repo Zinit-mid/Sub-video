@@ -1,33 +1,58 @@
 // Offscreen document: thu âm thanh tab đang phát qua tabCapture, phát lại nguyên vẹn ra loa,
-// đồng thời cắt từng đoạn ~2,5 giây thành WAV 16 kHz mono PCM16 gửi sang local Whisper (không cần FFmpeg).
+// dùng Silero VAD (@ricky0123/vad-web chạy cục bộ bằng ONNX/WASM) để cắt câu thông minh theo nhịp thở,
+// xuất WAV 16 kHz mono 16-bit PCM gửi về background.js (Groq whisper-large-v3-turbo hoặc local Whisper).
 
 const TARGET_SAMPLE_RATE = 16000;
-const CHUNK_SECONDS = 2.5;
+const REDEMPTION_FRAMES = 11; // ~352ms im lặng sau khi ngắt hơi (32ms/frame @ Silero v5)
+const MIN_SPEECH_FRAMES = 8;  // ~256ms tối thiểu để bỏ qua tạp âm ngắn
+const MAX_SPEECH_FRAMES = 150; // ~4.8 giây tối đa nếu người nói độc thoại không nghỉ
+const FRAME_MS = 32; // Silero v5: 512 samples / 16000 Hz = 32ms
 
 let activeStream = null;
 let audioCtx = null;
-let processorNode = null;
 let sourceNode = null;
-let silentGainNode = null;
+let vadInstance = null;
 let currentTabId = null;
 
-let pcmChunks = [];
-let collectedSamples = 0;
+// Fallback AudioWorklet (nếu Silero VAD không khởi tạo được)
+let processorNode = null;
+let silentGainNode = null;
+let fallbackChunks = [];
+let fallbackCollected = 0;
 
-function downsampleTo16k(floatChunks, inputRate) {
-  let totalLen = 0;
-  for (const c of floatChunks) totalLen += c.length;
-  if (totalLen === 0) return new Int16Array(0);
+// Bộ đệm chống độc thoại dài (> 4.8s không nghỉ) cho Silero VAD
+let speechFrameBuffer = [];
+let isSpeakingNow = false;
+let flushedMidSpeech = false;
 
-  const merged = new Float32Array(totalLen);
-  let offset = 0;
-  for (const c of floatChunks) {
-    merged.set(c, offset);
-    offset += c.length;
+function float32ToInt16(floatSamples) {
+  const out = new Int16Array(floatSamples.length);
+  for (let i = 0; i < floatSamples.length; i += 1) {
+    const s = Math.max(-1, Math.min(1, floatSamples[i] || 0));
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
   }
+  return out;
+}
+
+function concatFloat32(arrays) {
+  let total = 0;
+  for (const a of arrays) total += a.length;
+  const out = new Float32Array(total);
+  let offset = 0;
+  for (const a of arrays) {
+    out.set(a, offset);
+    offset += a.length;
+  }
+  return out;
+}
+
+function downsampleTo16kInt16(floatChunks, inputRate) {
+  const merged = concatFloat32(floatChunks);
+  if (merged.length === 0) return new Int16Array(0);
+  if (inputRate === TARGET_SAMPLE_RATE) return float32ToInt16(merged);
 
   const ratio = inputRate / TARGET_SAMPLE_RATE;
-  const outLen = Math.max(1, Math.floor(totalLen / ratio));
+  const outLen = Math.max(1, Math.floor(merged.length / ratio));
   const out = new Int16Array(outLen);
 
   for (let i = 0; i < outLen; i += 1) {
@@ -35,7 +60,7 @@ function downsampleTo16k(floatChunks, inputRate) {
     const idx = Math.floor(pos);
     const frac = pos - idx;
     const s0 = merged[idx] || 0;
-    const s1 = merged[Math.min(idx + 1, totalLen - 1)] || 0;
+    const s1 = merged[Math.min(idx + 1, merged.length - 1)] || 0;
     const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
     out[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
   }
@@ -80,7 +105,35 @@ function encodeWavBase64(int16Samples, sampleRate) {
   return btoa(bin);
 }
 
+function emitAudioChunk(int16Samples) {
+  if (!currentTabId || !int16Samples || int16Samples.length < TARGET_SAMPLE_RATE * 0.22) return;
+
+  // Bỏ qua đoạn gần như im lặng tuyệt đối
+  let sumSq = 0;
+  for (let i = 0; i < int16Samples.length; i += 1) {
+    const v = int16Samples[i] / 32768;
+    sumSq += v * v;
+  }
+  const rms = Math.sqrt(sumSq / Math.max(1, int16Samples.length));
+  if (rms < 0.0012) return;
+
+  const wavBase64 = encodeWavBase64(int16Samples, TARGET_SAMPLE_RATE);
+  chrome.runtime.sendMessage({
+    type: "SUBVIDEO_ASR_CHUNK",
+    tabId: currentTabId,
+    wavBase64,
+    durationMs: Math.round((int16Samples.length / TARGET_SAMPLE_RATE) * 1000),
+  });
+}
+
 function stopCapture() {
+  if (vadInstance) {
+    const inst = vadInstance;
+    vadInstance = null;
+    try {
+      void inst.destroy();
+    } catch (_e) {}
+  }
   if (processorNode) {
     try {
       processorNode.disconnect();
@@ -101,7 +154,7 @@ function stopCapture() {
   }
   if (audioCtx) {
     try {
-      audioCtx.close();
+      void audioCtx.close();
     } catch (_e) {}
     audioCtx = null;
   }
@@ -113,9 +166,114 @@ function stopCapture() {
     });
     activeStream = null;
   }
-  pcmChunks = [];
-  collectedSamples = 0;
+  speechFrameBuffer = [];
+  isSpeakingNow = false;
+  flushedMidSpeech = false;
+  fallbackChunks = [];
+  fallbackCollected = 0;
   currentTabId = null;
+}
+
+async function startFallbackWorklet() {
+  await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
+  processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
+  sourceNode.connect(processorNode);
+
+  silentGainNode = audioCtx.createGain();
+  silentGainNode.gain.value = 0;
+  processorNode.connect(silentGainNode);
+  silentGainNode.connect(audioCtx.destination);
+
+  const samplesPerChunk = Math.round(audioCtx.sampleRate * 3.0);
+  processorNode.port.onmessage = (ev) => {
+    if (!currentTabId || !ev.data) return;
+    const ch = ev.data;
+    fallbackChunks.push(ch);
+    fallbackCollected += ch.length;
+    if (fallbackCollected >= samplesPerChunk) {
+      const toProcess = fallbackChunks;
+      fallbackChunks = [];
+      fallbackCollected = 0;
+      const pcm16 = downsampleTo16kInt16(toProcess, audioCtx.sampleRate);
+      emitAudioChunk(pcm16);
+    }
+  };
+}
+
+async function startSileroVad() {
+  if (!window.vad || !window.vad.MicVAD) {
+    throw new Error("Silero VAD library not loaded");
+  }
+  const vendorBase = chrome.runtime.getURL("offscreen/vendor/");
+  const streamRef = activeStream;
+  const ctxRef = audioCtx;
+
+  speechFrameBuffer = [];
+  isSpeakingNow = false;
+  flushedMidSpeech = false;
+
+  vadInstance = await window.vad.MicVAD.new({
+    audioContext: ctxRef,
+    getStream: async () => streamRef,
+    pauseStream: async () => {},
+    resumeStream: async () => streamRef,
+    baseAssetPath: vendorBase,
+    onnxWASMBasePath: vendorBase,
+    model: "v5",
+    processorType: "AudioWorklet",
+    positiveSpeechThreshold: 0.55,
+    negativeSpeechThreshold: 0.4,
+    redemptionMs: REDEMPTION_FRAMES * FRAME_MS, // ~352ms (11 frames)
+    minSpeechMs: MIN_SPEECH_FRAMES * FRAME_MS,  // ~256ms (8 frames)
+    preSpeechPadMs: 224,
+    startOnLoad: true,
+    ortConfig: (ort) => {
+      if (ort && ort.env && ort.env.wasm) {
+        ort.env.wasm.numThreads = 1;
+        ort.env.wasm.wasmPaths = vendorBase;
+      }
+    },
+    onSpeechStart: () => {
+      isSpeakingNow = true;
+      flushedMidSpeech = false;
+      speechFrameBuffer = [];
+    },
+    onFrameProcessed: (_probs, frame) => {
+      if (!isSpeakingNow || !frame) return;
+      speechFrameBuffer.push(new Float32Array(frame));
+      // Giới hạn tối đa ~4.8s (150 frames) nếu người nói độc thoại dài không nghỉ
+      if (speechFrameBuffer.length >= MAX_SPEECH_FRAMES) {
+        const merged = concatFloat32(speechFrameBuffer);
+        speechFrameBuffer = [];
+        flushedMidSpeech = true;
+        emitAudioChunk(float32ToInt16(merged));
+      }
+    },
+    onVADMisfire: () => {
+      isSpeakingNow = false;
+      flushedMidSpeech = false;
+      speechFrameBuffer = [];
+    },
+    onSpeechEnd: (audioFloat32) => {
+      const remainingFrames = speechFrameBuffer;
+      const wasFlushed = flushedMidSpeech;
+      isSpeakingNow = false;
+      flushedMidSpeech = false;
+      speechFrameBuffer = [];
+
+      if (wasFlushed) {
+        // Chỉ gửi phần đuôi còn lại nếu đủ dài (>= minSpeechFrames)
+        if (remainingFrames.length >= MIN_SPEECH_FRAMES) {
+          emitAudioChunk(float32ToInt16(concatFloat32(remainingFrames)));
+        }
+        return;
+      }
+
+      if (audioFloat32 && audioFloat32.length > 0) {
+        emitAudioChunk(float32ToInt16(audioFloat32));
+      }
+    },
+  });
 }
 
 async function startCapture(streamId, tabId) {
@@ -138,50 +296,19 @@ async function startCapture(streamId, tabId) {
       await audioCtx.resume();
     } catch (_e) {}
   }
+
   sourceNode = audioCtx.createMediaStreamSource(activeStream);
-  // Nối thẳng ra loa để người dùng vẫn nghe tiếng video bình thường
+  // Nối thẳng ra loa để người dùng không bị mất tiếng gốc của video
   sourceNode.connect(audioCtx.destination);
 
-  await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
-  processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
-  sourceNode.connect(processorNode);
-  // Giữ silentGainNode ở phạm vi module để luồng AudioWorklet luôn chạy không tạo tiếng vọng
-  silentGainNode = audioCtx.createGain();
-  silentGainNode.gain.value = 0;
-  processorNode.connect(silentGainNode);
-  silentGainNode.connect(audioCtx.destination);
-
-  const samplesPerChunk = Math.round(audioCtx.sampleRate * CHUNK_SECONDS);
-
-  processorNode.port.onmessage = (ev) => {
-    if (!currentTabId || !ev.data) return;
-    const ch = ev.data;
-    pcmChunks.push(ch);
-    collectedSamples += ch.length;
-
-    if (collectedSamples >= samplesPerChunk) {
-      const toProcess = pcmChunks;
-      pcmChunks = [];
-      collectedSamples = 0;
-
-      const pcm16 = downsampleTo16k(toProcess, audioCtx.sampleRate);
-      // Bỏ qua đoạn im lặng hoàn toàn
-      let sumSq = 0;
-      for (let i = 0; i < pcm16.length; i += 1) {
-        const v = pcm16[i] / 32768;
-        sumSq += v * v;
-      }
-      const rms = Math.sqrt(sumSq / Math.max(1, pcm16.length));
-      if (rms < 0.0015) return;
-
-      const wavBase64 = encodeWavBase64(pcm16, TARGET_SAMPLE_RATE);
-      chrome.runtime.sendMessage({
-        type: "SUBVIDEO_ASR_CHUNK",
-        tabId: currentTabId,
-        wavBase64,
-      });
-    }
-  };
+  try {
+    await startSileroVad();
+    return { vadEngine: "silero-v5" };
+  } catch (err) {
+    console.warn("[SubVideo] Silero VAD fallback -> AudioWorklet:", err);
+    await startFallbackWorklet();
+    return { vadEngine: "fallback-worklet" };
+  }
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -189,7 +316,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
   if (msg.type === "SUBVIDEO_OFFSCREEN_START") {
     startCapture(msg.streamId, msg.tabId)
-      .then(() => sendResponse({ ok: true }))
+      .then((info) => sendResponse({ ok: true, ...(info || {}) }))
       .catch((err) => {
         stopCapture();
         sendResponse({ ok: false, error: `Không thu được âm thanh tab: ${err.message || err}` });
