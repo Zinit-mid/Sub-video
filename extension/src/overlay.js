@@ -2,7 +2,7 @@
 // nút bật/tắt phụ đề (theo mã ngôn ngữ đích), nút bật/tắt lồng tiếng (ĐỌC),
 // bảng chỉnh nhanh (⚙: song ngữ, âm lượng, giảm tiếng gốc, tốc độ, độ lệch) và hộp phụ đề song ngữ.
 
-window.SubVideoOverlay = (() => {
+window.SubVideoOverlay ??= (() => {
   const ROOT_ID = "sv-overlay-root";
   const BTN_SUB_ID = "sv-player-toggle-btn";
   const BTN_DUB_ID = "sv-player-dub-btn";
@@ -174,6 +174,10 @@ window.SubVideoOverlay = (() => {
   }
 
   function ensureMounted(opts = {}) {
+    if (opts.video && player !== opts.video) {
+      hideLayer();
+      player = opts.video;
+    }
     if (typeof opts === "function") {
       callbacks.onToggleSub = opts;
     } else if (opts && typeof opts === "object") {
@@ -349,8 +353,86 @@ window.SubVideoOverlay = (() => {
     }
   }
 
+  // HTML5 players often clip or replace their child nodes. Keep the caption
+  // independent of the player's controls and position it against the video.
+  let player, layer, line, second, cue, track, watching = false;
+  const tracks = new WeakMap();
+  function clearCue() {
+    if (cue && track) {
+      try { track.removeCue(cue); } catch {}
+    }
+    if (track) track.mode = "disabled";
+    cue = track = null;
+  }
+  function hideLayer() {
+    clearCue();
+    layer?.remove();
+    if (line) line.textContent = second.textContent = "";
+  }
+  function positionCaption() {
+    if (!line?.textContent) return false;
+    if (!player?.isConnected) { hideLayer(); return false; }
+    const full = player.getRootNode().fullscreenElement || document.fullscreenElement;
+    if (full === player) {
+      layer.remove();
+      const value = [second.textContent, line.textContent].filter(Boolean).join("\n");
+      if (cue?.text === value && cue.startTime <= player.currentTime && cue.endTime > player.currentTime) return true;
+      clearCue();
+      if (!tracks.has(player)) tracks.set(player, player.addTextTrack("captions", "SubVideo"));
+      track = tracks.get(player);
+      track.mode = "showing";
+      cue = new VTTCue(Math.max(0, player.currentTime - 0.1), player.currentTime + 60, value);
+      track.addCue(cue);
+      return true;
+    }
+    if (track) clearCue();
+    const parent = full || document.documentElement;
+    if (layer.parentNode !== parent) parent.appendChild(layer);
+    const r = player.getBoundingClientRect();
+    const left = Math.max(0, r.left), right = Math.min(innerWidth, r.right);
+    const top = Math.max(0, r.top), bottom = Math.min(innerHeight, r.bottom);
+    if (bottom <= top || right <= left) { layer.style.setProperty("display","none","important"); return false; }
+    const width = right - left;
+    const size = Math.max(14, Math.min(32, width / 34, (bottom-top)/10));
+    for (const [k,v] of Object.entries({
+      display:"block", left:((left+right)/2)+"px", width:(width*0.92)+"px",
+      top:(bottom-Math.min(74,(bottom-top)*0.14))+"px", "font-size":size+"px"
+    })) layer.style.setProperty(k,v,"important");
+    return line.getBoundingClientRect().height > 0;
+  }
+  function showCaption(main, orig) {
+    if (!main && !orig) { hideLayer(); return false; }
+    if (!layer) {
+      layer = document.createElement("div");
+      layer.id = "sv-video-caption";
+      layer.style.cssText = "all:initial!important;position:fixed!important;transform:translate(-50%,-100%)!important;z-index:2147483647!important;pointer-events:none!important;text-align:center!important;font:600 22px/1.35 Arial,sans-serif!important;color:white!important;overflow-wrap:anywhere!important;";
+      const shadow = layer.attachShadow({mode:"open"});
+      second = document.createElement("div");
+      line = document.createElement("div");
+      for (const el of [second,line]) {
+        el.style.cssText = "background:rgba(0,0,0,.78);padding:2px 8px;margin:auto;width:fit-content;max-width:100%;box-sizing:border-box;border-radius:4px;";
+        shadow.appendChild(el);
+      }
+      second.style.fontSize = "0.76em";
+    }
+    line.textContent = main || orig;
+    second.textContent = orig && orig !== line.textContent ? orig : "";
+    second.hidden = !second.textContent;
+    if (!watching) {
+      watching = true;
+      const update = () => {
+        if (!line.textContent) { watching = false; return; }
+        positionCaption();
+        setTimeout(update, 200);
+      };
+      setTimeout(update, 200);
+    }
+    return positionCaption();
+  }
+
   function setSubtitle(translatedText, originalText = "") {
-    if (!subBoxEl || !textEl || !origEl) return;
+    if (player) return showCaption(String(translatedText || "").trim(), String(originalText || "").trim());
+    if (!subBoxEl || !textEl || !origEl) return false;
     const main = String(translatedText || "").trim();
     const orig = String(originalText || "").trim();
     if (!main && !orig) {
@@ -370,6 +452,7 @@ window.SubVideoOverlay = (() => {
       origEl.classList.add("sv-hidden");
     }
     subBoxEl.classList.remove("sv-hidden");
+    return textEl.isConnected && textEl.getBoundingClientRect().height > 0;
   }
 
   function setStatus(message, { isError = false, autoHideMs = 0 } = {}) {

@@ -873,7 +873,7 @@ async function showAudioStats() {
     stats.db < -68 ? "Tab đang im lặng" : "Âm thanh " + stats.db + " dBFS";
   box.textContent = [
     active ? level : "Chưa thu âm",
-    stats.chunks + " đoạn • " + stats.translated + " câu dịch",
+    stats.chunks + " đoạn • " + stats.translated + " câu dịch • " + (stats.shown || 0) + " đã hiện",
     active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""
   ].filter(Boolean).join(" | ");
 }

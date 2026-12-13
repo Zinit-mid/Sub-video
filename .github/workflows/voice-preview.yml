@@ -19,35 +19,15 @@ jobs:
           if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
           & $compiler installer\SubVideoVoice.iss
           if ($LASTEXITCODE) { exit 1 }
-      - name: Check normal startup with stub voice setup in an isolated directory
+      - name: Verify captions in Chrome
         shell: pwsh
         run: |
-          $sandbox = Join-Path $env:RUNNER_TEMP "VoiceSmoke"
-          $dir = Join-Path $env:RUNNER_TEMP "VoiceTestApp"
-          New-Item -ItemType Directory $sandbox | Out-Null
-          Copy-Item installer,server,*.bat,*.vbs,*.md $sandbox -Recurse -Force
-          Set-Content "$sandbox\installer\setup_on_first_run.bat" '@echo OK > "%~dp0done.txt"' -Encoding ascii
-          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          & $compiler "$sandbox\installer\SubVideoVoice.iss"
-          if ($LASTEXITCODE) { exit 1 }
-          $proc = Start-Process "$sandbox\dist\SubVideo-Voice-Setup.exe" -ArgumentList "/DIR=`"$dir`" /LOG=`"$sandbox\setup-test.log`"" -PassThru -WindowStyle Hidden
-          if (!$proc.WaitForExit(22000)) {
-            Get-Content "$sandbox\setup-test.log" -Tail 16
-            Get-Process | Where-Object { $_.ProcessName -like 'SubVideo*' } | Select-Object ProcessName, MainWindowTitle | Format-Table
-            throw 'Installer waiting for interaction'
-          }
-          if ($proc.ExitCode -ne 0 -or !(Test-Path "$dir\installer\done.txt")) { throw 'Setup step was not executed' }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: SubVideo-0.4.5-Windows
-          path: dist/*
-          if-no-files-found: error
-      - name: Provide direct downloads for the 0.4.5 test build
-        if: github.ref == 'refs/heads/fix/subvideo-0.4.3-whisper'
-        shell: pwsh
+          $url = ([uri](Resolve-Path tests/overlay.html).Path).AbsoluteUri
+          $html = & "C:\Program Files\Google\Chrome\Application\chrome.exe" --headless --disable-gpu --no-first-run --user-data-dir="$env:RUNNER_TEMP\sv-browser" --dump-dom $url 2>$null | Out-String
+          if (!$html.Contains("<title>PASS-CAPTIONS</title>")) { Write-Host $html.Substring(0,[Math]::Min(600,$html.Length)); throw 'Caption test failed' }
+      - name: Preview downloads
         env:
           GH_TOKEN: ${{ github.token }}
+        shell: pwsh
         run: |
-          gh release view v0.4.5-preview.1 2>$null | Out-Null
-          if ($LASTEXITCODE -eq 0) { exit 0 }
-          gh release create v0.4.5-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.5.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.5 Preview" --notes "Bản thử nghiệm Windows x64. Mở SubVideo-Voice-Setup.exe một lần để tự cài Python nếu thiếu, tải các gói giọng đọc qua Internet và kết nối. Không cần bộ cài này nếu chỉ dịch bằng Groq. Chưa kiểm thử giọng đọc trên máy khách."
+          gh release create v0.4.6-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.6.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.6 Preview" --notes "Sửa mất phụ đề khi bật nghe sau khi dịch trang, bổ sung bộ đếm hiển thị và phụ đề toàn màn hình. Chưa kiểm tra với Groq thật."

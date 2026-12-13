@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8">
+<style>body{margin:0}#wrap{height:1px;overflow:hidden}video{width:600px;height:350px}</style>
+<div id="wrap"><video></video></div>
+<script src="../extension/src/overlay.js"></script>
+<script>
+const video=document.querySelector("video"), wrap=document.querySelector("#wrap");
+const first=window.SubVideoOverlay;
+first.ensureMounted({container:wrap,video});
+</script>
+<script src="../extension/src/overlay.js"></script>
+<script>
+try {
+  const assert = (ok,msg)=>{if(!ok) throw Error(msg)};
+  assert(first===SubVideoOverlay,"duplicate injection");
+  assert(SubVideoOverlay.setSubtitle("Chào bạn","Hello"),"render");
+  let layer=document.querySelector("#sv-video-caption");
+  assert(layer.shadowRoot.textContent.includes("Chào bạn"),"caption content");
+  let r=layer.getBoundingClientRect();
+  assert(r.top>0 && r.bottom<350 && r.left>=0 && r.right<=601,"outside video");
+  layer.remove();
+  assert(SubVideoOverlay.setSubtitle("Lần hai",""),"reattach");
+  assert(layer.isConnected && layer.shadowRoot.textContent==="Lần hai","lost caption");
+  SubVideoOverlay.setSubtitle("","");
+  assert(!layer.isConnected,"stale text");
+  document.title="PASS-CAPTIONS";
+} catch(e) {document.title="FAIL "+e.message}
+</script>

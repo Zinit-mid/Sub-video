@@ -491,6 +491,7 @@
 
     window.SubVideoOverlay.ensureMounted({
       container,
+      video: videoEl,
       onToggleSub: toggleSubtitles,
       onToggleDub: toggleDubbing,
       onTuningChange: handleTuningChange,
@@ -654,7 +655,7 @@
       void refreshVideo(true);
       return;
     }
-    if (msg.type === "SUBVIDEO_WHISPER_STATE" || msg.type === "SUBVIDEO_LIVE_CAPTION") reply({ok:true});
+    if (msg.type === "SUBVIDEO_WHISPER_STATE" || (msg.type === "SUBVIDEO_LIVE_CAPTION" && (msg.error || msg.info || !(msg.vi || msg.source)))) reply({ok:true});
     if (msg.type === "SUBVIDEO_WHISPER_STATE") {
       autoRequested = false;
       whisperActive = Boolean(msg.active);
@@ -680,7 +681,8 @@
         else window.SubVideoOverlay.clearStatus();
         const mainText = msg.vi || msg.source || "";
         const subText = msg.vi && (settings.bilingual || msg.streaming) ? msg.source || "" : "";
-        window.SubVideoOverlay.setSubtitle(mainText, subText);
+        const shown = window.SubVideoOverlay.setSubtitle(mainText, subText);
+        reply({ok:true, shown:!!shown});
         if (msg.vi && msg.final !== false && settings.dubbingEnabled && (settings.targetLang || "vi") === "vi") {
           audioSync.enqueueLiveSpeech(`live_${Date.now()}`, msg.vi);
         }

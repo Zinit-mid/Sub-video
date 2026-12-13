@@ -118,7 +118,7 @@ let whisperTabId = null;
 let liveDocument;
 let liveStats = {};
 function resetStats(id) {
-  liveStats = {id, chunks:0, translated:0, status:"Đang kiểm tra quyền và Whisper…"};
+  liveStats = {id, chunks:0, translated:0, shown:0, status:"Đang kiểm tra quyền và Whisper…"};
 }
 function sendLive(tabId, payload) {
   if (tabId !== whisperTabId || !liveDocument) return Promise.resolve();
@@ -130,7 +130,15 @@ function sendLive(tabId, payload) {
     liveStats.translated++;
     liveStats.status = "Đã nhận bản dịch";
   }
-  return chrome.tabs.sendMessage(tabId, payload, {documentId:liveDocument}).catch(err => {
+  return chrome.tabs.sendMessage(tabId, payload, {documentId:liveDocument}).then(reply => {
+    if (payload.vi && payload.final && tabId === whisperTabId) {
+      if (reply?.shown) {
+        liveStats.shown++;
+        liveStats.status = "Đã hiển thị phụ đề";
+      } else liveStats.status = "Đã dịch nhưng chưa hiển thị được trên video";
+    }
+    return reply;
+  }).catch(err => {
     liveStats.error = "Mất kết nối trình phát. Tải lại trang và bật nghe lại.";
     throw err;
   });
