@@ -212,6 +212,12 @@ function focusProCard(message) {
 function applyUiLanguage(lang) {
   currentUiLang = window.SubVideoI18n ? window.SubVideoI18n.normalizeLang(lang) : "vi";
   document.documentElement.lang = currentUiLang;
+  const vi = currentUiLang === "vi";
+  document.getElementById("audioDisclosure").textContent = vi
+    ? "Khi bật nghe và đã lưu khóa Groq, âm thanh cả tab và phần đọc trước của video được gửi tới Groq. Nếu không có khóa Groq, Whisper chạy trên máy. Văn bản được gửi tới API dịch đã chọn hoặc dự phòng."
+    : "When listening is enabled with a saved Groq key, tab audio and eligible video audio read ahead are sent to Groq. Without that key, Whisper runs locally. Text goes to your selected or backup translation provider.";
+  document.getElementById("autoListenLabel").textContent = vi ? "Tự nghe nếu thiếu phụ đề khi bấm Dịch trang web này" : "Listen if captions are missing when I translate this page";
+  document.getElementById("privacyLink").textContent = vi ? "Quyền riêng tư" : "Privacy policy";
   uiLangSelect.value = currentUiLang;
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {

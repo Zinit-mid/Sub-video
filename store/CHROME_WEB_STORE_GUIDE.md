@@ -1,86 +1,35 @@
-# Hướng dẫn đăng SubVideo lên Chrome Web Store
+# SubVideo 0.4.9 · Chrome Web Store
 
-## 1. Chi phí & chế độ hiển thị
-- **Phí nhà phát triển Google**: **5 USD đóng 1 lần duy nhất** (dùng trọn đời, đăng được tới 20 tiện ích).
-- **Chế độ hiển thị**:
-  - **Unlisted (Không công khai)**: chỉ ai có đường link mới cài được, không hiện trên tìm kiếm công khai (duyệt nhanh hơn).
-  - **Public (Công khai)**: mọi người tìm thấy trên Chrome Web Store.
+Cập nhật mục SubVideo hiện có bằng tệp `subvideo-extension-v0.4.9.zip`. Không tải tệp EXE, mã nguồn GitHub hay ZIP chứa cả bộ cài lên cửa hàng.
 
----
+## Nội dung cập nhật
 
-## 2. Tạo tệp `.zip` chuẩn để tải lên
+Cải thiện đồng bộ phụ đề khi tua, tạm dừng và đổi tốc độ. Bổ sung nhận dạng giọng nói bằng Groq cho video thiếu phụ đề, đọc trước trên video cùng nguồn tương thích, tự chờ khi gặp giới hạn API và hỗ trợ trình phát HTML5 trong khung có quyền truy cập. Độ trễ trực tiếp phụ thuộc mạng và dịch vụ. Cần Chrome 116 trở lên.
 
-Chạy lệnh sau (hoặc nhấp đúp `installer\build_release.bat` trên Windows):
+## Privacy policy URL
 
-```bash
-python scripts/package_extension.py
-```
-
-Kết quả sẽ xuất ra tệp: `dist/subvideo-extension-v0.4.0.zip`.
-
----
-
-## 3. Nội dung mẫu dán vào biểu mẫu Chrome Web Store
-
-### Privacy Policy URL
-```
 https://github.com/Zinit-mid/Sub-video/blob/main/PRIVACY.md
-```
 
-### Single Purpose Description (Tiếng Anh — bắt buộc cho Google duyệt)
-```
-SubVideo translates video subtitles into the user's chosen language (with optional bilingual display) on YouTube and standard HTML5 video pages, and optionally connects to the user's local 127.0.0.1 companion server for offline Vietnamese voice dubbing and live Whisper transcription.
-```
+## Single purpose
 
-### Store Description (Tiếng Anh)
-```
-Watch videos in any language with clean, contextual subtitles — running directly in Chrome with your own API key.
+Generate, translate and display synchronized video captions, with optional spoken Vietnamese playback of translated captions.
 
-FREE FEATURES:
-• YouTube Subtitle Translation into Vietnamese or English using your own API key (Gemini, Groq, Claude, OpenAI, DeepSeek, OpenRouter, or custom OpenAI-compatible).
-• Smart Sentence Merging & Context Styles: Avoids robotic phrasing and keeps proper nouns / glossary terms consistent.
-• Clean Drag-and-Drop Overlay & Local IndexedDB Cache.
+## Description
 
-PRO FEATURES ($2.99 one-time license via Gumroad):
-• Bilingual Subtitles (original + translated lines together).
-• All 9 Target Languages: Vietnamese, English, Japanese, Korean, Chinese, French, German, Spanish, and Thai.
-• Non-YouTube Standard HTML5 Video Sites (DRM/copy-protected platforms such as Netflix are blocked).
-• Multi-API Automatic Failover + 5m / Full-Video Prefetching.
-• Optional Local Companion (Windows): Offline Vietnamese voice dubbing (VieNeu-TTS) and live Whisper transcription running privately on 127.0.0.1.
+Translate YouTube captions with your own API key. Pro adds bilingual display, additional target languages, configured backup translation services, supported HTML5 players and listening for videos without captions. When listening is enabled, a saved Groq key sends tab audio and supported read-ahead audio to Groq. Without a Groq key, listening requires the optional Windows companion. The companion also supports Vietnamese dubbing. Cloud translation sends text to configured providers. Provider fees and usage limits may apply. Protected video is excluded.
 
-Privacy-First: No developer relay server, no tracking, no ads. Keys and subtitle caches stay on your device.
-```
+## Permission explanations
 
-### Permission Justifications (Giải trình quyền trong tab Privacy Practices)
+- storage · Save preferences, user-entered credentials, license and session state.
+- activeTab and scripting · Find an accessible video and mount caption controls when the user activates a non-YouTube page.
+- tabCapture · Capture tab sound for transcription after the user starts listening or requests automatic listening for a page without captions. A saved Groq key routes audio to Groq. Otherwise the companion transcribes locally.
+- offscreen · Process the tab audio stream during listening and keep playback audible.
+- nativeMessaging and 127.0.0.1 · Start and pair with the optional local transcription and dubbing companion.
+- www.youtube.com · Read the player and caption tracks and display subtitles.
+- generativelanguage.googleapis.com, api.anthropic.com, api.openai.com, api.groq.com, api.deepseek.com and openrouter.ai · Translate text with configured providers. Groq also processes audio for speech recognition.
+- api.gumroad.com · Verify optional Pro licenses.
+- subvideo-pay.minhloi8385.workers.dev · Create and check VietQR orders and verify licenses using an installation ID.
 
-- **`storage`**:
-  > Stores user preferences (UI language, target language, bilingual mode, glossary terms, audio volume/speed/offset tuning), Pro license activation state, and user-provided LLM API keys locally on the user's device.
+## Trước khi gửi duyệt
 
-- **`activeTab`**:
-  > Allows the user to explicitly activate subtitle translation or live Whisper captioning on the currently active HTML5 video page when clicking the action button in the popup.
-
-- **`scripting`**:
-  > Injects the subtitle overlay and HTML5 video caption reader into the active non-YouTube tab only when the user clicks "Translate this page" or "Live Listen (Whisper)" (excluding DRM-protected sites).
-
-- **`tabCapture`**:
-  > Captures audio from the active tab strictly when the user clicks "Live Listen (Whisper)" for videos without subtitles, streaming audio chunks exclusively to the user's local 127.0.0.1 Whisper server.
-
-- **`offscreen`**:
-  > Required by Chrome Manifest V3 to process the MediaStream from `tabCapture` into 16kHz PCM WAV audio chunks in an offscreen document while live Whisper mode is active.
-
-- **`nativeMessaging`**:
-  > Optional connection to the user's locally installed `com.subvideo.voice` companion app on Windows so the extension can start the local 127.0.0.1 VieNeu-TTS / Whisper server automatically and pair securely without manual token copying.
-
-- **Host permissions (`youtube.com`, LLM API endpoints, `api.gumroad.com`, `127.0.0.1`)**:
-  > - `https://www.youtube.com/*`: Mounts the subtitle/dubbing controls on the YouTube player and reads active subtitle tracks.
-  > - LLM provider endpoints (`generativelanguage.googleapis.com`, `api.anthropic.com`, `api.openai.com`, `api.groq.com`, `api.deepseek.com`, `openrouter.ai`): Sends subtitle batches directly from the browser using the user's own API key.
-  > - `https://api.gumroad.com/*`: Validates optional SubVideo Pro license keys entered by the user directly against Gumroad's official license API.
-  > - `http://127.0.0.1/*`: Connects strictly to the user's optional local voice dubbing / Whisper server on loopback.
-
----
-
-## 4. Gắn bộ cài giọng đọc Windows lên GitHub Releases (khi chia sẻ cho người dùng khác)
-
-1. Chạy `installer\build_release.bat` trên máy Windows (có cài [Inno Setup 6](https://jrsoftware.org/isinfo.php) miễn phí để tạo `SubVideo-Voice-Setup.exe`, hoặc dùng bản `SubVideo-Voice-Portable.zip` tự tạo sẵn).
-2. Trên GitHub → **Releases** → **Draft a new release** → đính kèm tệp `SubVideo-Voice-Setup.exe`.
-3. Sau khi tiện ích đã lên Chrome Web Store và có **Extension ID cố định**, bạn có thể thêm ID đó vào `server/register_native_host.py` để bộ cài `.exe` tự liên kết với cả người dùng mới cài từ Store.
+Đối chiếu biểu mẫu quyền riêng tư với nội dung trang, âm thanh, thông tin xác thực, mã cài đặt, thông tin giao dịch và email mua hàng. Cung cấp hướng dẫn kiểm thử và tài khoản hoặc giấy phép thử nếu cần qua phần riêng dành cho người duyệt. Không đưa khóa thật vào mô tả hoặc mã nguồn.

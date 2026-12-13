@@ -14,7 +14,7 @@
         <div>
           <div class="brand-row">
             <strong>SubVideo</strong>
-            <span id="guideVersion" class="version-pill">v0.4.0</span>
+            <span id="guideVersion" class="version-pill">v0.4.9</span>
           </div>
           <p class="brand-sub" data-guide-i18n="topSubtitle">Hướng dẫn sử dụng đầy đủ mọi tính năng</p>
         </div>
@@ -520,9 +520,9 @@
       <!-- SECTION 7: WHISPER -->
       <section class="guide-section" id="whisper" data-section="whisper">
         <div data-lang="vi">
-          <h2>7. Nghe tiếng tạo phụ đề siêu tốc (Silero VAD + Groq Whisper) <span class="badge-pro">PRO</span></h2>
+          <h2>7. Nghe tiếng tạo phụ đề siêu tốc (Groq Whisper) <span class="badge-pro">PRO</span></h2>
           <p class="lead">
-            Dành cho livestream, bài giảng, hoặc video chưa có phụ đề CC: SubVideo dùng <strong>Silero VAD</strong> chạy ngay trên Chrome để cắt câu thông minh theo nhịp nghỉ (~350ms), sau đó nhận diện bằng <strong>Groq <code>whisper-large-v3-turbo</code></strong> và dịch <strong>Streaming theo từng từ</strong> bằng <strong><code>llama-3.1-8b-instant</code></strong> — không cần cài công cụ Windows!
+            Khi bạn bật nghe và có khóa Groq, SubVideo gửi âm thanh của tab và phần âm thanh đọc trước từ video tương thích tới Groq để nhận dạng. Nếu không có khóa Groq, bạn có thể dùng Whisper cục bộ.
           </p>
           <ol class="doc-list">
             <li>Dán 1 <strong>Groq API Key miễn phí</strong> (<code>gsk_...</code>) vào Popup SubVideo (ở API chính hoặc thêm làm API phụ trong Cài đặt nâng cao). <em>(Nếu chưa có Groq key, SubVideo vẫn hỗ trợ dùng máy chủ Whisper cục bộ trên Windows ở mục 8).</em></li>
@@ -530,14 +530,14 @@
             <li>Nút chuyển sang màu đỏ (<strong>Dừng nghe tiếng</strong>): ngay khi người nói ngắt câu, chữ gốc hiện lập tức và bản dịch chạy chữ theo thời gian thực ngay phía trên.</li>
           </ol>
           <div class="callout tip">
-            <strong>Điểm nổi bật:</strong> Silero VAD tự bỏ qua tiếng nhạc nền và lọc các câu ảo giác (như <em>"Thank you for watching"</em>); nếu người nói độc thoại liên tục quá ~4,8 giây không nghỉ, SubVideo tự cắt đoạn để bạn không bao giờ phải đợi lâu.
+            Phụ đề đã dịch được căn theo thời gian phát nếu có mốc thời gian. Khi chỉ thu trực tiếp, độ trễ phụ thuộc mạng và dịch vụ nhận dạng.
           </div>
         </div>
 
         <div class="hidden" data-lang="en">
-          <h2>7. Ultra-Fast Live Listen (Silero VAD + Groq Whisper) <span class="badge-pro">PRO</span></h2>
+          <h2>7. Ultra-Fast Live Listen (Groq Whisper) <span class="badge-pro">PRO</span></h2>
           <p class="lead">
-            For livestreams or videos without CC tracks, SubVideo runs <strong>Silero VAD</strong> locally in Chrome to segment speech naturally (~350ms pause), transcribes via <strong>Groq <code>whisper-large-v3-turbo</code></strong>, and streams translations word-by-word via <strong><code>llama-3.1-8b-instant</code></strong> — zero local server required!
+            When listening is enabled with a Groq key, tab audio and eligible video audio read ahead go to Groq for transcription. Without a Groq key, you can use local Whisper.
           </p>
           <ol class="doc-list">
             <li>Save a free <strong>Groq API Key</strong> (<code>gsk_...</code>) in the SubVideo popup (as primary or backup profile). <em>(Falls back to the local Windows Whisper server if no Groq key is present.)</em></li>
@@ -545,7 +545,7 @@
             <li>The button turns red (<strong>Stop Live Listen</strong>): original speech appears immediately while the translation streams in real time.</li>
           </ol>
           <div class="callout tip">
-            <strong>Smart Filtering:</strong> Silero VAD skips background music and filters Whisper silence hallucinations; continuous monologues are auto-split every ~4.8s for low latency.
+            Timed captions follow playback. Live capture has additional delay from audio buffering and network processing.
           </div>
         </div>
       </section>
@@ -609,7 +609,7 @@
             </details>
             <details class="faq-item">
               <summary>SubVideo có thu thập dữ liệu hay key của tôi không?</summary>
-              <p><strong>Không.</strong> Mọi cài đặt, API key và phụ đề cache chỉ nằm trong trình duyệt Chrome của bạn. Âm thanh Whisper &amp; lồng tiếng chỉ chạy nội bộ tại <code>127.0.0.1</code>. Kết nối tới <code>api.gumroad.com</code> chỉ xảy ra khi bạn kích hoạt hoặc kiểm tra License Key Pro.</p>
+              <p>Chrome lưu cấu hình và khóa API. Dịch vụ được chọn hoặc dự phòng nhận văn bản cần dịch và khóa tương ứng. Chế độ nghe có thể gửi âm thanh tới Groq. Gumroad hoặc dịch vụ VietQR xử lý thông tin đơn hàng và bản quyền.</p>
             </details>
           </div>
         </div>
@@ -635,7 +635,7 @@
             </details>
             <details class="faq-item">
               <summary>Does SubVideo collect my API keys or viewing history?</summary>
-              <p><strong>No.</strong> All settings, API keys, and subtitle caches stay locally in Chrome. Audio for Whisper/TTS stays on <code>127.0.0.1</code>. The only license request goes to <code>api.gumroad.com</code> when verifying your Pro key.</p>
+              <p>Chrome stores settings and keys. Your selected or backup provider receives text and its API key. Listening may send audio to Groq. Gumroad or the VietQR service processes order and license information.</p>
             </details>
           </div>
         </div>

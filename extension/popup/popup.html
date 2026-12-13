@@ -9,7 +9,7 @@
   <header class="header">
     <div class="brand">
       <h1>SubVideo</h1>
-      <span id="appVersion" class="version-tag">v0.4.8</span>
+      <span id="appVersion" class="version-tag">v0.4.9</span>
       <span class="subtitle" data-i18n="appSubtitle">Phụ đề &amp; Lồng tiếng</span>
     </div>
     <div class="header-right">
@@ -61,8 +61,9 @@
     <p class="subnote quick-note" data-i18n="whisperGroqNote">
       Mẹo: Dùng API key Groq (miễn phí) để dịch video không phụ đề siêu nhanh, không cần cài thêm phần mềm.
     </p>
-    <p class="subnote">Khi bật nghe bằng Groq, tiện ích có thể đọc trước âm thanh video cùng trang để đồng bộ phụ đề và gửi âm thanh tới Groq.</p>
-    <label><input type="checkbox" id="autoListen"> Khi bấm Dịch trang web này, tự nghe nếu thiếu phụ đề. Âm thanh cả tab sẽ gửi đến Groq nếu có khóa, nếu không sẽ dùng Whisper cục bộ.</label>
+    <p class="subnote" id="audioDisclosure">Khi bật nghe, âm thanh cả tab và phần đọc trước của video có thể được gửi tới Groq nếu đã lưu khóa Groq. Nếu không, Whisper chạy trên máy. Văn bản được gửi tới API dịch đã chọn hoặc dự phòng.</p>
+    <label><input type="checkbox" id="autoListen"> <span id="autoListenLabel">Tự nghe nếu thiếu phụ đề khi bấm Dịch trang web này</span></label>
+    <a href="https://github.com/Zinit-mid/Sub-video/blob/main/PRIVACY.md" target="_blank" rel="noopener noreferrer" id="privacyLink">Quyền riêng tư</a>
     <p id="audioStats" class="subnote" role="status"></p>
     <p id="pageActionMsg" class="hint-info hidden"></p>
   </section>
@@ -120,7 +121,7 @@
         <div class="inline-row">
           <a
             id="downloadVoiceLink"
-            href="https://github.com/Zinit-mid/Sub-video/releases/download/v0.4.5-preview.1/SubVideo-Voice-Setup.exe"
+            href="https://github.com/Zinit-mid/Sub-video/releases/download/v0.4.9/SubVideo-Voice-Setup.exe"
             class="btn-primary btn-download"
             data-i18n="btnDownloadVoice"
           >⬇ Tải công cụ giọng đọc</a>
