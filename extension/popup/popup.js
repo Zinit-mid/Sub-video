@@ -25,7 +25,7 @@ const dubLangNote = document.getElementById("dubLangNote");
 const dubControls = document.getElementById("dubControls");
 const dubReadyBox = document.getElementById("dubReadyBox");
 const dubInstallBox = document.getElementById("dubInstallBox");
-const retryLocalBtn = document.getElementById("retryLocalBtn");
+const voiceLink = document.getElementById("downloadVoiceLink");
 const vieneuVoiceSelect = document.getElementById("vieneuVoice");
 const previewVoiceBtn = document.getElementById("previewVoiceBtn");
 const checkLocalBtn = document.getElementById("checkLocalBtn");
@@ -490,7 +490,29 @@ keyLinksToggle.addEventListener("click", () => {
   keyLinksMenu.classList.toggle("hidden");
 });
 
-retryLocalBtn.addEventListener("click", () => void refreshLocalHealth());
+let checkingVoice = false;
+async function watchSetup() {
+  const {voiceSetupUntil} = await chrome.storage.local.get("voiceSetupUntil");
+  if (!voiceSetupUntil || Date.now() >= voiceSetupUntil || checkingVoice) return;
+  checkingVoice = true;
+  const progress = document.getElementById("voiceProgress");
+  progress.textContent = currentUiLang === "vi"
+    ? "Mở tệp vừa tải trong danh sách tải xuống (Ctrl+J). Đang chờ kết nối…"
+    : "Open the downloaded file (Ctrl+J). Waiting for connection…";
+  try {
+    const res = await sendMsg({type:"SUBVIDEO_LOCAL_HEALTH"});
+    if (res.ok && res.data?.vieneu?.installed) {
+      await chrome.storage.local.remove("voiceSetupUntil");
+      progress.textContent = "";
+      applyLocalHealthData(res.data);
+      return;
+    }
+  } finally { checkingVoice = false; }
+  setTimeout(watchSetup, 5000);
+}
+voiceLink.addEventListener("click", () => {
+  void chrome.storage.local.set({voiceSetupUntil:Date.now()+3600000}).then(watchSetup);
+});
 
 uiLangSelect.addEventListener("change", async () => {
   const nextLang = uiLangSelect.value;
@@ -855,5 +877,5 @@ async function showAudioStats() {
     active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""
   ].filter(Boolean).join(" | ");
 }
-void loadInitial().then(showAudioStats);
+void loadInitial().then(() => { void showAudioStats(); void watchSetup(); });
 setInterval(showAudioStats, 1200);

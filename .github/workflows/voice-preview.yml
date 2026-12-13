@@ -1,0 +1,26 @@
+name: SubVideo Windows preview
+on:
+  push:
+    branches: ["fix/subvideo-0.4.3-whisper"]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          node --test tests/video.test.cjs
+          if ($LASTEXITCODE) { exit 1 }
+          python scripts/package_extension.py
+          if ($LASTEXITCODE) { exit 1 }
+          $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $compiler)) { choco install innosetup -y --no-progress }
+          & $compiler installer\SubVideoVoice.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubVideo-0.4.5-Windows
+          path: dist/*
+          if-no-files-found: error

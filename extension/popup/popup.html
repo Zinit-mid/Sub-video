@@ -9,7 +9,7 @@
   <header class="header">
     <div class="brand">
       <h1>SubVideo</h1>
-      <span id="appVersion" class="version-tag">v0.4.4</span>
+      <span id="appVersion" class="version-tag">v0.4.5</span>
       <span class="subtitle" data-i18n="appSubtitle">Phụ đề &amp; Lồng tiếng</span>
     </div>
     <div class="header-right">
@@ -114,18 +114,16 @@
 
       <div id="dubInstallBox" class="install-box hidden">
         <p class="install-desc" data-i18n="localMissingDesc">
-          Chưa cài công cụ giọng đọc. Nhấp để tải về (cài 1 lần duy nhất, tự kết nối ngay).
+          Chỉ cần cho lồng tiếng Việt trên Windows. Tải và mở SubVideo-Voice-Setup.exe một lần. Giữ kết nối Internet để máy tự cài và kết nối.
         </p>
         <div class="inline-row">
           <a
             id="downloadVoiceLink"
             href="https://github.com/Zinit-mid/Sub-video/releases/latest/download/SubVideo-Voice-Setup.exe"
-            target="_blank"
-            rel="noopener"
             class="btn-primary btn-download"
             data-i18n="btnDownloadVoice"
           >⬇ Tải công cụ giọng đọc</a>
-          <button type="button" id="retryLocalBtn" class="btn-secondary" data-i18n="btnRetryConnect">Thử lại</button>
+          <span id="voiceProgress" role="status"></span>
         </div>
       </div>
 
