@@ -839,4 +839,21 @@ async function loadInitial() {
   }
 }
 
-void loadInitial();
+async function showAudioStats() {
+  const {stats, active} = await sendMsg({type:"SV_STATS"});
+  const box = document.getElementById("audioStats");
+  if (typeof active === "boolean" && active !== whisperActive) {
+    whisperActive = active;
+    updateWhisperButton();
+  }
+  if (!stats) { box.textContent = ""; return; }
+  const level = stats.db == null ? "Chưa có mẫu âm thanh" :
+    stats.db < -68 ? "Tab đang im lặng" : "Âm thanh " + stats.db + " dBFS";
+  box.textContent = [
+    active ? level : "Chưa thu âm",
+    stats.chunks + " đoạn • " + stats.translated + " câu dịch",
+    active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""
+  ].filter(Boolean).join(" | ");
+}
+void loadInitial().then(showAudioStats);
+setInterval(showAudioStats, 1200);

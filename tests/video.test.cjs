@@ -116,3 +116,30 @@ test("generic player rebinds after replacement and stops old audio", async()=>{
   assert.equal(mounted.at(-1),"two");
   assert.ok(calls.includes("SV_END"));
 });
+
+test("right-only stereo reaches WAV fallback when VAD sends nothing; silent frames stay local",()=>{
+  let Processor;
+  const messages=[];
+  const ctx=vm.createContext({AudioWorkletProcessor:class{}, registerProcessor:(id,p)=>Processor=p,
+    btoa, setInterval(){}, chrome:{runtime:{onMessage:event,sendMessage:m=>messages.push(m)}}});
+  const off=name=>require("node:fs").readFileSync(__dirname+"/../extension/offscreen/"+name+".js","utf8");
+  vm.runInContext(off("pcm_worklet"),ctx);
+  vm.runInContext(off("offscreen"),ctx);
+  vm.runInContext("currentTabId=9",ctx);
+  const proc=new Processor();
+  proc.port={postMessage:samples=>{ctx.samples=samples;vm.runInContext("emitAudioChunk(float32ToInt16(samples),true)",ctx)}};
+  const left=new Float32Array(48000);
+  proc.process([[left,left]]);
+  assert.equal(messages.length,1);
+  assert.equal(messages[0].type,"SV_LEVEL");
+  const right=Float32Array.from(left,(_,i)=>Math.sin(i/10)*0.2);
+  proc.process([[left,right]]);
+  assert.equal(messages.at(-1).type,"SUBVIDEO_ASR_CHUNK");
+  const wav=Buffer.from(messages.at(-1).wavBase64,"base64");
+  assert.equal(wav.toString("ascii",0,4),"RIFF");
+  assert.equal(wav.readUInt32LE(24),16000);
+  assert.equal(wav.length,96044);
+  vm.runInContext("lastSpeech=Date.now()",ctx);
+  proc.process([[left,right]]);
+  assert.equal(messages.filter(m=>m.type==="SUBVIDEO_ASR_CHUNK").length,1);
+});

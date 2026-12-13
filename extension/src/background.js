@@ -116,9 +116,24 @@ const MAX_CACHED_VIDEOS = 100;
 let dbPromise = null;
 let whisperTabId = null;
 let liveDocument;
+let liveStats = {};
+function resetStats(id) {
+  liveStats = {id, chunks:0, translated:0, status:"Đang kiểm tra quyền và Whisper…"};
+}
 function sendLive(tabId, payload) {
   if (tabId !== whisperTabId || !liveDocument) return Promise.resolve();
-  return chrome.tabs.sendMessage(tabId, payload, {documentId:liveDocument});
+  if (payload.error) liveStats.error = payload.error;
+  if (payload.active) liveStats.status = "Đã bật thu âm, chờ tín hiệu…";
+  if (payload.info) liveStats.status = payload.info;
+  if (payload.source && !payload.vi) liveStats.status = "Đang dịch…";
+  if (payload.vi && payload.final) {
+    liveStats.translated++;
+    liveStats.status = "Đã nhận bản dịch";
+  }
+  return chrome.tabs.sendMessage(tabId, payload, {documentId:liveDocument}).catch(err => {
+    liveStats.error = "Mất kết nối trình phát. Tải lại trang và bật nghe lại.";
+    throw err;
+  });
 }
 function liveStatus(tabId, data) {
   return sendLive(tabId, {type:"SUBVIDEO_LIVE_CAPTION", ...data}).catch(() => {});
@@ -1336,7 +1351,15 @@ let starting = false;
 async function beginListening(tab, doc) {
   if (starting) return { ok: false, error: "Đang khởi động Whisper." };
   starting = true;
-  try { return await startWhisperForTab(tab, doc); }
+  resetStats(tab?.id);
+  try {
+    const result = await startWhisperForTab(tab, doc);
+    if (!result.ok) liveStats.error = result.error;
+    return result;
+  } catch (err) {
+    liveStats.error = err.message;
+    throw err;
+  }
   finally { starting = false; }
 }
 
@@ -1405,7 +1428,7 @@ async function startWhisperForTab(tab, doc) {
     const check = await fetch("https://api.groq.com/openai/v1/models/whisper-large-v3-turbo", {
       headers: { Authorization: "Bearer " + groqKey }, signal: AbortSignal.timeout(9000)
     });
-    if (!check.ok) return { ok: false, error: "Groq Whisper HTTP " + check.status +
+    if (!check.ok && ![404,405].includes(check.status)) return { ok: false, error: "Groq Whisper HTTP " + check.status +
       ([401,403].includes(check.status) ? " — kiểm tra khóa và quyền dùng mô hình." :
        check.status === 429 ? " — đã chạm giới hạn, hãy thử lại sau." : " — không kiểm tra được mô hình.") };
   }
@@ -2209,6 +2232,16 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
 
+      case "SV_STATS": {
+        const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+        sendResponse({ok:true, active:!!whisperTabId, stats:tab?.id === liveStats.id ? liveStats : null});
+        return;
+      }
+      case "SV_LEVEL": {
+        if (msg.tabId === whisperTabId) liveStats.db = msg.db;
+        sendResponse({ok:true});
+        return;
+      }
       case "SV_CAPTURE_ENDED": {
         if (msg.tabId === whisperTabId) await stopWhisper();
         sendResponse({ok:true});
@@ -2219,6 +2252,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case "SUBVIDEO_ASR_CHUNK": {
+        if (msg.tabId === whisperTabId) liveStats.chunks++;
         void handleAsrChunk(msg.tabId, msg.wavBase64);
         sendResponse({ ok: true });
         return;
