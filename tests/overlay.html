@@ -1,6 +1,7 @@
 <!doctype html><meta charset="utf-8">
 <style>body{margin:0}#wrap{height:1px;overflow:hidden}video{width:600px;height:350px}</style>
 <div id="wrap"><video></video></div>
+<script src="../extension/src/timing.js"></script>
 <script src="../extension/src/overlay.js"></script>
 <script>
 const video=document.querySelector("video"), wrap=document.querySelector("#wrap");
@@ -22,6 +23,16 @@ try {
   assert(layer.isConnected && layer.shadowRoot.textContent==="Lần hai","lost caption");
   SubVideoOverlay.setSubtitle("","");
   assert(!layer.isConnected,"stale text");
+  const model = new EventTarget();
+  Object.assign(model,{currentTime:5,paused:false,playbackRate:1});
+  const clock=SubVideoTiming.create({settings:()=>({enabled:true}),live:()=>true,render(){},send(){},speak(){}});
+  clock.bind(model);
+  clock.state(true,"local");
+  const payload={epoch:1,cues:[{start:5,end:6,vi:"Khớp giờ"}]};
+  assert(clock.receive(payload) && layer.shadowRoot.textContent==="Khớp giờ","timeline did not mount");
+  model.dispatchEvent(new Event("seeking"));
+  assert(!layer.isConnected && !clock.receive(payload),"stale seek result");
+  clock.bind(null);
   document.title="PASS-CAPTIONS";
 } catch(e) {document.title="FAIL "+e.message}
 </script>

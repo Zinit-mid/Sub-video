@@ -13,6 +13,7 @@ let audioCtx = null;
 let sourceNode = null;
 let vadInstance = null;
 let currentTabId = null;
+let clockEpoch = 0, firstChunk = true;
 
 // Fallback AudioWorklet (nếu Silero VAD không khởi tạo được)
 let processorNode = null;
@@ -127,10 +128,12 @@ function emitAudioChunk(int16Samples, direct = false) {
   const wavBase64 = encodeWavBase64(int16Samples, TARGET_SAMPLE_RATE);
   chrome.runtime.sendMessage({
     type: "SUBVIDEO_ASR_CHUNK",
+    epoch:clockEpoch,
     tabId: currentTabId,
     wavBase64,
     durationMs: Math.round((int16Samples.length / TARGET_SAMPLE_RATE) * 1000),
   });
+  return true;
 }
 
 function stopCapture() {
@@ -194,9 +197,10 @@ async function startFallbackWorklet(cloud = false) {
   silentGainNode.connect(audioCtx.destination);
 
   const rate = audioCtx.sampleRate;
-  let quiet = 0;
+  let quiet = 0, epoch = clockEpoch;
   processorNode.port.onmessage = (ev) => {
     if (!currentTabId || !ev.data) return;
+    if (epoch!==clockEpoch) { quiet=0; epoch=clockEpoch; }
     const ch = ev.data;
     fallbackChunks.push(ch);
     fallbackCollected += ch.length;
@@ -205,13 +209,13 @@ async function startFallbackWorklet(cloud = false) {
       for (const value of ch) energy += value * value;
       quiet = energy < ch.length * 0.000001 ? quiet + ch.length : 0;
     }
-    if (shouldFlush(cloud, fallbackCollected / rate, quiet / rate)) {
+    if (shouldFlush(cloud, fallbackCollected / rate, quiet / rate, firstChunk)) {
       quiet = 0;
       const toProcess = fallbackChunks;
       fallbackChunks = [];
       fallbackCollected = 0;
       const pcm16 = downsampleTo16kInt16(toProcess, audioCtx.sampleRate);
-      emitAudioChunk(pcm16, true);
+      if (emitAudioChunk(pcm16, true)) firstChunk = false;
     }
   };
 }
@@ -294,8 +298,10 @@ async function startSileroVad() {
   else await instance.destroy();
 }
 
-function shouldFlush(cloud, seconds, silence) {
-  return cloud ? seconds >= 8 || (seconds >= 5 && silence >= 0.22) : seconds >= 3;
+function shouldFlush(cloud, seconds, silence, first=false) {
+  if (!cloud) return seconds>=3;
+  if (first) return seconds>=2.2 || (seconds>=1.2 && silence>=0.18);
+  return seconds>=4.5 || (seconds>=4.1 && silence>=0.15);
 }
 
 async function startCapture(streamId, tabId, cloud) {
@@ -363,6 +369,16 @@ setInterval(async () => {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== "offscreen") return false;
 
+  if (msg.type === "SV_CLEAR_AUDIO") {
+    clockEpoch = msg.epoch;
+    firstChunk = true;
+    fallbackChunks = [];
+    fallbackCollected = 0;
+    speechFrameBuffer = [];
+    isSpeakingNow = false;
+    sendResponse({ok:true});
+    return false;
+  }
   if (msg.type === "SUBVIDEO_OFFSCREEN_START") {
     startCapture(msg.streamId, msg.tabId, msg.cloud)
       .then((info) => sendResponse({ ok: true, ...(info || {}) }))

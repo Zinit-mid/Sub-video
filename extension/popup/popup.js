@@ -880,6 +880,7 @@ async function showAudioStats() {
   }
   box.textContent = [
     ...messages,
+    active && Number.isFinite(stats.lag) ? "Độ trễ câu theo mốc video: "+stats.lag+" ms" : "",
     stats.skipped ? "Bỏ qua "+stats.skipped+" đoạn để theo kịp video" : "",
     active ? level : "Chưa thu âm",
     stats.chunks + " đoạn • " + stats.translated + " câu dịch • " + (stats.shown || 0) + " đã hiện",

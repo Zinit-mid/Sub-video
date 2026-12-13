@@ -122,6 +122,8 @@ function resetStats(id) {
 }
 function sendLive(tabId, payload) {
   if (tabId !== whisperTabId || !liveDocument) return Promise.resolve();
+  if (payload.seq != null && payload.seq < lastDisplayedLiveSeq) return Promise.resolve();
+  if (payload.type === "SUBVIDEO_LIVE_CAPTION") payload.epoch = clockEpoch;
   if (payload.error) liveStats.error = payload.error;
   if (payload.active) liveStats.status = "Đã bật thu âm, chờ tín hiệu…";
   if (payload.info) liveStats.status = payload.info;
@@ -136,7 +138,7 @@ function sendLive(tabId, payload) {
       if (reply?.shown) {
         liveStats.shown++;
         liveStats.status = "Đã hiển thị phụ đề";
-      } else liveStats.status = "Đã dịch nhưng chưa hiển thị được trên video";
+      } else if (!reply?.queued) liveStats.status = "Đã dịch nhưng chưa hiển thị được trên video";
     }
     return reply;
   }).catch(err => {
@@ -155,6 +157,7 @@ const profileCooldownUntil = new Map();
 const limits = {asr:0, chat:0};
 const quota = {};
 const liveCache = new Map();
+let clockEpoch = 0, aheadUntil = 0;
 let sessionId = 0, nextAsr = 0, retryTimer, chatTimer;
 const limitsReady = chrome.storage?.session?.get("svRateLimits").then(data => {
   for (const name of ["asr","chat"]) limits[name] = Math.max(limits[name], Number(data?.svRateLimits?.[name]) || 0);
@@ -1373,7 +1376,7 @@ async function injectGenericIntoTab(tab) {
   await chrome.scripting.insertCSS({ target, files: ["src/styles.css"] });
   await chrome.scripting.executeScript({ target, files: [
     "src/i18n.js", "src/subtitle_merger.js", "src/audio_sync.js",
-    "src/overlay.js", "src/generic_video.js"
+    "src/overlay.js", "src/timing.js", "src/generic_video.js"
   ] });
   return frame;
 }
@@ -1445,6 +1448,8 @@ async function ensureOffscreenDocument() {
 }
 
 async function stopWhisper() {
+  clockEpoch = 0;
+  aheadUntil = 0;
   sessionId++;
   if (retryTimer) clearTimeout(retryTimer);
   if (chatTimer) clearTimeout(chatTimer);
@@ -1651,10 +1656,11 @@ function normalizeWhisperLangCode(rawLang) {
   return map[s] || s;
 }
 
-async function transcribeWithGroq(groqKey, wavBytes) {
+async function transcribeWithGroq(groqKey, wavBytes, webm = false) {
   const form = new FormData();
-  const blob = new Blob([wavBytes], { type: "audio/wav" });
-  form.append("file", blob, "speech.wav");
+  const blob = new Blob([wavBytes], { type: webm ? "audio/webm" : "audio/wav" });
+  form.append("file", blob, webm ? "speech.webm" : "speech.wav");
+  if (webm) form.append("timestamp_granularities[]","segment");
   form.append("model", "whisper-large-v3-turbo");
   form.append("response_format", "verbose_json");
   form.append("temperature", "0");
@@ -1814,6 +1820,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     if (seq < lastDisplayedLiveSeq) return;
     lastDisplayedLiveSeq = seq;
 
+    // A seek invalidates older responses.
     const cacheKey = JSON.stringify([lang,targetLang,cfg.translationStyle,cfg.glossary,text.trim()]);
     if (liveCache.has(cacheKey)) {
       await sendLive(tabId,{type:"SUBVIDEO_LIVE_CAPTION",source:text,vi:liveCache.get(cacheKey),final:true});
@@ -1833,7 +1840,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     const groqKey = findGroqApiKey(cfg);
     if (groqKey && Date.now() >= limits.chat) {
       const streamRes = await streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg).catch(() => ({ok:false}));
-      if (streamRes.aborted || !whisperTabId || tabId !== whisperTabId) return;
+      if (seq < lastDisplayedLiveSeq || streamRes.aborted || !whisperTabId || tabId !== whisperTabId) return;
       if (streamRes.ok && streamRes.text) {
         if (seq < lastDisplayedLiveSeq) return;
         rememberLive(cacheKey,streamRes.text);
@@ -1862,6 +1869,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     });
 
     if (!whisperTabId || tabId !== whisperTabId) return;
+    if (seq < lastDisplayedLiveSeq) return;
     if (!trRes.ok && trRes.status === 429 && seq === lastDisplayedLiveSeq) {
       const session = sessionId;
       if (chatTimer) clearTimeout(chatTimer);
@@ -1900,11 +1908,64 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
   }
 }
 
-async function handleAsrChunk(tabId, wavBase64) {
+function timedItems(timing,text,segments) {
+  const {start,end,duration} = timing;
+  const scale = (end-start)/duration;
+  const valid = (segments || []).filter(s=>Number.isFinite(s.start) && Number.isFinite(s.end) &&
+    s.start>=0 && s.start<duration && s.end>s.start && String(s.text||"").trim());
+  const list = valid.length ? valid : [{start:0,end:duration,text}];
+  return list.map((s,i)=>({
+    id:i+1,key:"cue_"+i,text:s.text.trim(),
+    start_ms:Math.round(1000*(start+s.start*scale)),
+    end_ms:Math.round(1000*Math.min(end,start+s.end*scale))
+  }));
+}
+
+async function translateTimed(tabId,timing,text,segments,lang,session) {
+  const items = timedItems(timing,text,segments);
+  const cfg = await getSettings();
+  if (session!==sessionId || timing.epoch!==clockEpoch) return;
+  const target = cfg.targetLang || "vi";
+  const key = item=>JSON.stringify([lang,target,cfg.translationStyle,cfg.glossary,item.text]);
+  const missing = items.filter(item=>!liveCache.has(key(item)) && lang!==target);
+  if (missing.length) {
+    const tr = await handleTranslate({video_id:"__live__",target_lang:target,source_lang:lang||"auto",
+      translation_style:cfg.translationStyle,items:missing,context:whisperContext});
+    if (session!==sessionId || timing.epoch!==clockEpoch) return;
+    if (!tr.ok) throw Error(tr.error||"Không nhận được bản dịch.");
+    for (const item of missing) {
+      const vi = tr.data.items.find(x=>x?.key===item.key)?.vi;
+      if (vi) rememberLive(key(item),vi);
+    }
+  }
+  const cues = items.map(item=>({start:item.start_ms/1000,end:item.end_ms/1000,
+    source:item.text,vi:liveCache.get(key(item))||item.text}));
+  const reply = await sendLive(tabId,{type:"SV_CUES",epoch:timing.epoch,cues});
+  if (session===sessionId && reply?.ok) {
+    liveStats.translated+=cues.length;
+    liveStats.status="Đã đồng bộ theo thời gian video";
+    liveStats.error="";
+  }
+}
+
+function resetClock(epoch) {
+  sessionId++;
+  clockEpoch = epoch;
+  aheadUntil = 0;
+  lastDisplayedLiveSeq = ++liveSeqCounter;
+  if (retryTimer) clearTimeout(retryTimer);
+  if (chatTimer) clearTimeout(chatTimer);
+  retryTimer = chatTimer = pendingAsrChunk = null;
+  asrBusy = false;
+  whisperContext = [];
+  void chrome.runtime.sendMessage({target:"offscreen",type:"SV_CLEAR_AUDIO",epoch}).catch(()=>{});
+}
+
+async function handleAsrChunk(tabId, wavBase64, timing = null) {
   if (!whisperTabId || tabId !== whisperTabId) return;
   if (asrBusy || retryTimer) {
     if (pendingAsrChunk) liveStats.skipped = (liveStats.skipped||0)+1;
-    pendingAsrChunk = { tabId, wavBase64 };
+    pendingAsrChunk = { tabId, wavBase64, timing };
     return;
   }
   const session = sessionId;
@@ -1926,7 +1987,7 @@ async function handleAsrChunk(tabId, wavBase64) {
       if (session !== sessionId) return;
       const wait = Math.max(limits.asr, nextAsr) - Date.now();
       if (wait>0) {
-        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64};
+        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
         retryTimer = setTimeout(() => {
           retryTimer = null;
           if (session === sessionId) drainAudio();
@@ -1935,11 +1996,11 @@ async function handleAsrChunk(tabId, wavBase64) {
         return;
       }
       nextAsr = Date.now()+4100;
-      const groqRes = await transcribeWithGroq(groqKey, bytes);
+      const groqRes = await transcribeWithGroq(groqKey, bytes, !!timing);
       if (!whisperTabId || tabId !== whisperTabId) return;
       if (session !== sessionId) return;
       if (groqRes.status === 429) {
-        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64};
+        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
         return;
       }
       if (!groqRes.ok) {
@@ -1974,6 +2035,16 @@ async function handleAsrChunk(tabId, wavBase64) {
       return;
     }
 
+    if (session !== sessionId) return;
+    if (timing) {
+      void translateTimed(tabId,timing,text,segments,lang,session).catch(err=>{
+        if (session === sessionId) {
+          aheadUntil = 0;
+          void liveStatus(tabId,{error:"Lỗi đồng bộ: "+err.message});
+        }
+      });
+      return;
+    }
     liveSeqCounter += 1;
     const seq = liveSeqCounter;
     // Chạy dịch streaming song song để Silero VAD xử lý câu tiếp theo không bị nghẽn
@@ -1993,7 +2064,7 @@ function drainAudio() {
   if (retryTimer || asrBusy || !pendingAsrChunk) return;
   const next = pendingAsrChunk;
   pendingAsrChunk = null;
-  if (whisperTabId === next.tabId) void handleAsrChunk(next.tabId, next.wavBase64);
+  if (whisperTabId === next.tabId) void handleAsrChunk(next.tabId, next.wavBase64, next.timing);
 }
 
 chrome.tabs.onUpdated.addListener((id, change) => {
@@ -2336,6 +2407,36 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse(await beginListening(tab, _sender.documentId));
         return;
       }
+      case "SV_RESET_CLOCK":
+      case "SV_PAUSE_CLOCK":
+      case "SV_SHOWN":
+      case "SV_AHEAD": {
+        if (!_sender.tab || _sender.tab.id !== whisperTabId || _sender.documentId !== liveDocument ||
+            !Number.isInteger(msg.epoch) || (msg.type !== "SV_RESET_CLOCK" && msg.epoch !== clockEpoch)) {
+          sendResponse({ok:false}); return;
+        }
+        if (msg.type==="SV_RESET_CLOCK") resetClock(msg.epoch);
+        if (msg.type==="SV_PAUSE_CLOCK") {
+          aheadUntil = 0;
+          void chrome.runtime.sendMessage({target:"offscreen",type:"SV_CLEAR_AUDIO",epoch:clockEpoch}).catch(()=>{});
+        }
+        if (msg.type==="SV_SHOWN") {
+          liveStats.shown++;
+          liveStats.lag = msg.lag;
+        }
+        if (msg.type==="SV_AHEAD") {
+          const {epoch,start,end,duration,wavBase64}=msg;
+          if (whisperAsrMode!=="groq" || ![start,end,duration].every(Number.isFinite) ||
+              start<0 || end<=start || end-start>16 || duration<=0 || duration>8 ||
+              typeof wavBase64!=="string" || wavBase64.length>700000) {
+            sendResponse({ok:false}); return;
+          }
+          aheadUntil = Date.now()+6500;
+          liveStats.chunks++;
+          void handleAsrChunk(whisperTabId,wavBase64,{epoch,start,end,duration});
+        }
+        sendResponse({ok:true});return;
+      }
       case "SV_END": {
         if (_sender.tab?.id === whisperTabId) await stopWhisper();
         sendResponse({ok:true});
@@ -2372,6 +2473,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         return;
       }
       case "SUBVIDEO_ASR_CHUNK": {
+        if (msg.epoch!==clockEpoch || Date.now()<aheadUntil) {sendResponse({ok:true});return;}
         if (msg.tabId === whisperTabId) liveStats.chunks++;
         void handleAsrChunk(msg.tabId, msg.wavBase64);
         sendResponse({ ok: true });

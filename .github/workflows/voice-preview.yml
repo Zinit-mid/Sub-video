@@ -25,9 +25,11 @@ jobs:
           $url = ([uri](Resolve-Path tests/overlay.html).Path).AbsoluteUri
           $html = & "C:\Program Files\Google\Chrome\Application\chrome.exe" --headless --disable-gpu --no-first-run --user-data-dir="$env:RUNNER_TEMP\sv-browser" --dump-dom $url 2>$null | Out-String
           if (!$html.Contains("<title>PASS-CAPTIONS</title>")) { Write-Host $html.Substring(0,[Math]::Min(600,$html.Length)); throw 'Caption test failed' }
+      - name: Exercise playback and real audio encoding
+        run: python tests/playback.py
       - name: Preview downloads
         env:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create v0.4.7-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.7.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.7 Preview" --notes "Điều tiết Whisper Cloud, tôn trọng Retry-After, chuyển API dịch văn bản đã cấu hình và hiển thị hạn mức. Bản thử nghiệm, chưa xác minh bằng khóa khách hàng."
+          gh release create v0.4.8-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.8.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.8 Preview" --notes "Đồng bộ theo đồng hồ video, xử lý tua và tốc độ phát, giảm thời gian gom âm thanh trực tiếp. Đọc trước có điều kiện với tệp cùng nguồn. Bản thử nghiệm, chưa đo độ trễ thực tế trên Groq."

@@ -53,8 +53,13 @@
   let trackFallbackTimer = null;
   let lastRenderedKey = "";
   let whisperActive = false;
+  const timing = window.SubVideoTiming?.create({
+    render: renderCurrentSubtitle, send: sendRuntimeMessage, settings:()=>settings,
+    live:()=>whisperActive, speak:text=>audioSync.enqueueLiveSpeech("timed_"+Date.now(),text)
+  });
   let autoRequested = false;
   function stopLive() {
+    timing?.state(false);
     autoRequested = false;
     if (whisperActive) void sendRuntimeMessage({type:"SV_END"});
     whisperActive = false;
@@ -568,7 +573,7 @@
       const s = sentences[mid];
       if (timeMs < s.startMs) {
         hi = mid - 1;
-      } else if (timeMs > s.endMs) {
+      } else if (timeMs >= s.endMs) {
         lo = mid + 1;
       } else {
         return mid;
@@ -825,6 +830,7 @@
     }
 
     videoEl = v;
+    timing?.bind(videoEl);
     audioSync.bindVideo(videoEl);
     videoEl.addEventListener("timeupdate", onTimeUpdate);
     videoEl.addEventListener("seeked", onSeeked);
@@ -945,6 +951,10 @@
   // Lắng nghe phụ đề trực tiếp từ chế độ Whisper (Mốc 3.2)
   chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || typeof msg.type !== "string") return;
+    if (msg.type === "SV_CUES") {
+      reply({ok:!!timing?.receive(msg)});
+      return;
+    }
     if (msg.type === "SV_ACTIVATE") {
       autoRequested = !!msg.auto;
       settings.enabled = true;
@@ -956,6 +966,8 @@
     if (msg.type === "SUBVIDEO_WHISPER_STATE") {
       autoRequested = false;
       whisperActive = Boolean(msg.active);
+      timing?.bind(videoEl);
+      timing?.state(whisperActive,msg.mode);
       mountOverlay();
       if (whisperActive) {
         settings.enabled = true;
@@ -974,6 +986,7 @@
         return;
       }
       if (msg.vi || msg.source) {
+        if (timing && !timing.direct(msg)) { reply({ok:true, queued:true}); return; }
         if (msg.streaming && !msg.vi) window.SubVideoOverlay.setStatus("Đang dịch…");
         else window.SubVideoOverlay.clearStatus();
         const mainText = msg.vi || msg.source || "";

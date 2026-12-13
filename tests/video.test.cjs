@@ -214,13 +214,15 @@ test("live cache is session-only and repeated speech uses one chat call", async(
   await ctx.stopWhisper();
   assert.equal(vm.runInContext("liveCache.size",ctx),0);
 });
-test("cloud waits for a pause after five seconds with an eight second ceiling",()=>{
+test("direct capture lowers first and continuous latency while respecting pacing",()=>{
   const ctx=vm.createContext({setInterval(){},chrome:{runtime:{onMessage:event}}});
   vm.runInContext(require("node:fs").readFileSync(__dirname+"/../extension/offscreen/offscreen.js","utf8"),ctx);
-  assert.equal(ctx.shouldFlush(true,4.9,1),false);
-  assert.equal(ctx.shouldFlush(true,5.2,0.3),true);
-  assert.equal(ctx.shouldFlush(true,7,0),false);
-  assert.equal(ctx.shouldFlush(true,8,0),true);
+  assert.equal(ctx.shouldFlush(true,1.1,1,true),false);
+  assert.equal(ctx.shouldFlush(true,1.2,0.19,true),true);
+  assert.equal(ctx.shouldFlush(true,2.2,0,true),true);
+  assert.equal(ctx.shouldFlush(true,4.09,1),false);
+  assert.equal(ctx.shouldFlush(true,4.1,0.2),true);
+  assert.equal(ctx.shouldFlush(true,4.5,0),true);
   assert.equal(ctx.shouldFlush(false,3,0),true);
 });
 
@@ -250,4 +252,71 @@ test("continuous input obeys Whisper pacing even when network calls resolve imme
   now+=timer.ms;timer.fn();
   await new Promise(setImmediate);
   assert.equal(count,2);
+});
+
+test("Whisper segments scale to the actual playback interval and clamp to the end",()=>{
+  const ctx=worker();
+  const items=ctx.timedItems({start:30,end:38,duration:4},"test",[
+    {start:0.5,end:1.5,text:"one"},{start:1.5,end:4.2,text:"two"}]);
+  assert.equal(items[0].start_ms,31000);
+  assert.equal(items[0].end_ms,33000);
+  assert.equal(items[1].end_ms,38000);
+});
+test("media clock respects pauses, offsets, seek invalidation and changed speed",()=>{
+  let tick, shown=[], events={}, requests=[];
+  const ctx=vm.createContext({window:{SubVideoOverlay:{setSubtitle:x=>shown.push(x),clearStatus(){}}},
+    setInterval:f=>{tick=f;return 1},clearInterval(){},AbortController,URL});
+  vm.runInContext(read("timing"),ctx);
+  const video={paused:false,playbackRate:1,currentTime:1,addEventListener:(k,f)=>events[k]=f};
+  const clock=ctx.window.SubVideoTiming.create({settings:()=>({enabled:true,offsetMs:100}),live:()=>true,
+    send:m=>requests.push(m),render(){},speak(){}});
+  clock.bind(video);
+  clock.state(true,"local");
+  const data={epoch:1,cues:[{start:2,end:3,vi:"A"},{start:3,end:4,vi:"B"}]};
+  clock.receive(data);
+  assert.equal(shown.length,0);
+  video.currentTime=2.12;tick();
+  assert.equal(shown.at(-1),"A");
+  video.paused=true;events.pause();tick();tick();
+  assert.equal(shown.at(-1),"A");
+  video.paused=false;
+  video.currentTime=3.1;tick();
+  assert.equal(shown.at(-1),"B");
+  events.seeking();video.currentTime=9;events.seeked();
+  assert.equal(shown.at(-1),"");
+  assert.equal(clock.receive(data),false);
+  assert.equal(clock.direct({epoch:1}),false);
+  video.playbackRate=2;events.ratechange();
+  assert.equal(clock.receive({...data,epoch:2}),false);
+  assert.equal(clock.direct({epoch:3,vi:"demo"}),true);
+  assert.equal(requests.filter(m=>m.type==="SV_SHOWN").length,2);
+});
+test("no pre-read on cross-origin, blob, live, encrypted or data saver media",()=>{
+  const ctx=vm.createContext({window:{},URL,location:{origin:"https://example.org"},
+    navigator:{connection:{}},MediaRecorder:{isTypeSupported:()=>true}});
+  vm.runInContext(read("timing"),ctx);
+  const check=ctx.window.SubVideoTiming.canRead;
+  const v={currentSrc:"https://example.org/a.mp4",duration:100,currentTime:5,playbackRate:1};
+  assert.equal(check(v),true);
+  for (const patch of [{currentSrc:"blob:https://example.org/123"},{duration:Infinity},
+    {currentSrc:"https://other.example/a.mp4"},{mediaKeys:{}}]) assert.equal(check({...v,...patch}),false);
+  ctx.navigator.connection.saveData=true;
+  assert.equal(check(v),false);
+});
+test("clock sampling across playback speeds and uneven frame cadence",()=>{
+  const ctx=vm.createContext({window:{},URL});
+  vm.runInContext(read("timing"),ctx);
+  const cues=Array.from({length:50},(_,i)=>({start:i+0.073,end:i+0.91}));
+  const lags=[];
+  for (const rate of [0.5,1,1.25,1.5,2]) {
+    let prev;
+    for(let n=0,ms=0;ms*rate<50000;n++,ms+=[48,50,55,49,52][n%5]){
+      const t=ms*rate/1000, current=ctx.window.SubVideoTiming.at(cues,t);
+      if(current && current!==prev) lags.push(Math.round(1000*(t-current.start)));
+      prev=current;
+    }
+  }
+  assert.equal(lags.length,250);
+  assert.ok(Math.max(...lags)<=110);
+  console.log("Simulated clock: 250 cues, max ms",Math.max(...lags),"mean ms",lags.reduce((a,b)=>a+b)/lags.length);
 });
