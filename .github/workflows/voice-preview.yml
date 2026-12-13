@@ -30,8 +30,12 @@ jobs:
           $compiler = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           & $compiler "$sandbox\installer\SubVideoVoice.iss"
           if ($LASTEXITCODE) { exit 1 }
-          $proc = Start-Process "$sandbox\dist\SubVideo-Voice-Setup.exe" -ArgumentList "/DIR=`"$dir`"" -PassThru -WindowStyle Hidden
-          if (!$proc.WaitForExit(45000)) { throw 'Installer waiting for interaction' }
+          $proc = Start-Process "$sandbox\dist\SubVideo-Voice-Setup.exe" -ArgumentList "/DIR=`"$dir`" /LOG=`"$sandbox\setup-test.log`"" -PassThru -WindowStyle Hidden
+          if (!$proc.WaitForExit(22000)) {
+            Get-Content "$sandbox\setup-test.log" -Tail 16
+            Get-Process | Where-Object { $_.ProcessName -like 'SubVideo*' } | Select-Object ProcessName, MainWindowTitle | Format-Table
+            throw 'Installer waiting for interaction'
+          }
           if ($proc.ExitCode -ne 0 -or !(Test-Path "$dir\installer\done.txt")) { throw 'Setup step was not executed' }
       - uses: actions/upload-artifact@v4
         with:

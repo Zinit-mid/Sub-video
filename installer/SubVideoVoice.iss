@@ -53,6 +53,12 @@ Name: "{group}\Liên kết lại với Chrome"; Filename: "{app}\connect_chrome.
 Name: "{group}\Gỡ cài đặt SubVideo Voice"; Filename: "{uninstallexe}"
 
 [Code]
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpReady) and (not WizardSilent) then
+    PostMessage(WizardForm.NextButton.Handle, $00F5, 0, 0);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Code: Integer;
