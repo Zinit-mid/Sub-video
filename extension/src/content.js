@@ -762,14 +762,14 @@
             resp.status === 529 ||
             String(resp.error || "").includes("429") ||
             String(resp.error || "").includes("503");
-          retryAfterTs = Date.now() + (isRateOrOverload ? 12000 : 6000);
+          retryAfterTs = Date.now() + (resp.retryAfterMs || (isRateOrOverload ? 12000 : 6000));
 
           // Nếu đang dịch nền cho đoạn tương lai (chỗ đang xem đã có phụ đề) và chỉ lỗi tạm thời, không hiện thanh đỏ làm phiền
           const showLoudError = needNow || !isRateOrOverload || consecutiveErrors >= 3;
           if (showLoudError) {
             window.SubVideoOverlay.setEnabledState(true, "error");
             window.SubVideoOverlay.setStatus(
-              isRateOrOverload
+              isRateOrOverload && !resp.retryAfterMs
                 ? `${resp.error} (đang tự thử lại sau ít giây...)`
                 : resp.error || "Lỗi khi dịch phụ đề.",
               { isError: true }

@@ -143,3 +143,111 @@ test("right-only stereo reaches WAV fallback when VAD sends nothing; silent fram
   proc.process([[left,right]]);
   assert.equal(messages.filter(m=>m.type==="SUBVIDEO_ASR_CHUNK").length,1);
 });
+
+function limited(seconds) {
+  return {ok:false,status:429,headers:new Headers({"Retry-After":String(seconds)})};
+}
+test("429 respects both HTTP dates and seconds; Whisper and chat are isolated",()=>{
+  const ctx=worker({Date:{now:()=>100000,parse:Date.parse}});
+  assert.equal(ctx.retryDelay(limited(7.5)),7500);
+  assert.equal(ctx.retryDelay(limited(new Date(145000).toUTCString())),45000);
+  assert.equal(ctx.retryDelay({}),60000);
+  ctx.noteGroq("asr",limited(12));
+  assert.equal(vm.runInContext("limits.asr",ctx),112000);
+  assert.equal(vm.runInContext("limits.chat",ctx),0);
+  const response=limited(5);
+  response.headers.set("x-ratelimit-remaining-requests","0");
+  response.headers.set("x-ratelimit-reset-requests","2m3.5s");
+  ctx.noteGroq("chat",response);
+  assert.equal(vm.runInContext("limits.chat",ctx),223500);
+});
+test("single Groq profile waits instead of hammering; Pro uses configured alternative",async()=>{
+  let now=100000, requests=[];
+  const ctx=worker({Date:{now:()=>now},AbortController,setTimeout,clearTimeout,fetch:async url=>{
+    requests.push(url);
+    return url.includes("groq.com") ? limited(15) : new Response(JSON.stringify({choices:[{message:{content:"done"}}]}));
+  }});
+  const cfg={isPro:true,apiProfiles:[{id:"g",provider:"groq",apiKey:"mock"}]};
+  const run=()=>ctx.callLlmRaw(cfg,{systemPrompt:"test",userContent:"test"});
+  assert.equal((await run()).status,429);
+  assert.equal((await run()).retryAfterMs,15000);
+  assert.equal(requests.length,1);
+  cfg.apiProfiles.push({id:"a",provider:"openai",apiKey:"mock2"});
+  assert.equal((await run()).provider,"openai");
+  assert.equal(requests.length,2);
+  now+=16000;
+  assert.equal((await run()).provider,"openai");
+  assert.equal(requests.length,4);
+});
+test("Whisper retries after cooldown, keeps newest pending chunk and cancels on stop",async()=>{
+  let now=100000,timer,requests=[];
+  const ctx=worker({atob,Date:{now:()=>now},setTimeout:(fn,ms)=>timer={fn,ms},clearTimeout:()=>timer=null});
+  ctx.chrome.tabs.sendMessage=async()=>({ok:true});
+  ctx.getSettings=async()=>({apiProfiles:[{provider:"groq",apiKey:"mock"}]});
+  ctx.transcribeWithGroq=async(key,bytes)=>{
+    requests.push(bytes[0]);
+    ctx.noteGroq("asr",limited(10));
+    return {status:429};
+  };
+  vm.runInContext("whisperTabId=9; liveDocument='doc'",ctx);
+  await ctx.handleAsrChunk(9,"AQ==");
+  await new Promise(setImmediate);
+  assert.equal(timer.ms,10000);
+  await ctx.handleAsrChunk(9,"Ag==");
+  await ctx.handleAsrChunk(9,"Aw==");
+  assert.deepEqual(requests,[1]);
+  now+=10000; timer.fn();
+  await new Promise(setImmediate);
+  assert.deepEqual(requests,[1,3]);
+  await ctx.stopWhisper();
+  assert.equal(timer,null);
+});
+test("live cache is session-only and repeated speech uses one chat call", async()=>{
+  let calls=0;
+  const ctx=worker();
+  vm.runInContext("whisperTabId=8; liveDocument='doc'",ctx);
+  ctx.chrome.tabs.sendMessage=async()=>({shown:true});
+  ctx.getSettings=async()=>({apiProfiles:[{provider:"groq",apiKey:"mock"}]});
+  ctx.streamTranslateWithGroq=async()=>{calls++;return {ok:true,text:"Xin chào"}};
+  for (const n of [1,2]) await ctx.translateAndDisplayLive(8,n,"Hello there","en");
+  assert.equal(calls,1);
+  await ctx.stopWhisper();
+  assert.equal(vm.runInContext("liveCache.size",ctx),0);
+});
+test("cloud waits for a pause after five seconds with an eight second ceiling",()=>{
+  const ctx=vm.createContext({setInterval(){},chrome:{runtime:{onMessage:event}}});
+  vm.runInContext(require("node:fs").readFileSync(__dirname+"/../extension/offscreen/offscreen.js","utf8"),ctx);
+  assert.equal(ctx.shouldFlush(true,4.9,1),false);
+  assert.equal(ctx.shouldFlush(true,5.2,0.3),true);
+  assert.equal(ctx.shouldFlush(true,7,0),false);
+  assert.equal(ctx.shouldFlush(true,8,0),true);
+  assert.equal(ctx.shouldFlush(false,3,0),true);
+});
+
+test("streaming 429 blocks duplicate Groq calls but allows an independent Whisper request", async()=>{
+  let calls=[];
+  const ctx=worker({fetch:async url=>{calls.push(url);return limited(30)},Blob,FormData});
+  const cfg={isPro:true,apiProfiles:[{id:"a",provider:"gemini",apiKey:"gsk_test"}]};
+  assert.equal(ctx.resolveProfileConfig(cfg.apiProfiles[0]).provider,"groq");
+  const res=await ctx.streamTranslateWithGroq("gsk_test",1,1,"Hello world","vi",cfg);
+  assert.equal(res.status,429);
+  assert.equal((await ctx.callLlmRaw(cfg,{systemPrompt:"",userContent:""})).status,429);
+  assert.equal(calls.length,1);
+  assert.equal((await ctx.transcribeWithGroq("gsk_test",new Uint8Array(8))).status,429);
+  assert.equal(calls.length,2);
+});
+test("continuous input obeys Whisper pacing even when network calls resolve immediately",async()=>{
+  let timer,now=100000,count=0;
+  const ctx=worker({Date:{now:()=>now},atob,setTimeout:(fn,ms)=>timer={fn,ms}});
+  vm.runInContext("whisperTabId=1; liveDocument='doc'",ctx);
+  ctx.chrome.tabs.sendMessage=async()=>({});
+  ctx.getSettings=async()=>({apiProfiles:[{provider:"groq",apiKey:"mock"}]});
+  ctx.transcribeWithGroq=async()=>{count++;return {ok:true,text:"",language:"en"}};
+  await ctx.handleAsrChunk(1,"AQ==");
+  await ctx.handleAsrChunk(1,"Ag==");
+  assert.equal(count,1);
+  assert.equal(timer.ms,4100);
+  now+=timer.ms;timer.fn();
+  await new Promise(setImmediate);
+  assert.equal(count,2);
+});

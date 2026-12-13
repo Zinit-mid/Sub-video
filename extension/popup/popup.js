@@ -871,7 +871,16 @@ async function showAudioStats() {
   if (!stats) { box.textContent = ""; return; }
   const level = stats.db == null ? "Chưa có mẫu âm thanh" :
     stats.db < -68 ? "Tab đang im lặng" : "Âm thanh " + stats.db + " dBFS";
+  const messages = [];
+  for (const [key,label] of [["asr","Whisper"],["chat","Groq Chat"]]) {
+    const seconds = Math.ceil(((stats.limits?.[key] || 0)-Date.now())/1000);
+    if (seconds>0) messages.push(label+" đang chờ "+seconds+" giây");
+    const left = stats.quota?.[key];
+    if (left != null) messages.push(label+" còn "+left+" lượt/ngày");
+  }
   box.textContent = [
+    ...messages,
+    stats.skipped ? "Bỏ qua "+stats.skipped+" đoạn để theo kịp video" : "",
     active ? level : "Chưa thu âm",
     stats.chunks + " đoạn • " + stats.translated + " câu dịch • " + (stats.shown || 0) + " đã hiện",
     active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""

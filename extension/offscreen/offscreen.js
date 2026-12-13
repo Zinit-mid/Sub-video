@@ -183,7 +183,7 @@ function stopCapture() {
   currentTabId = null;
 }
 
-async function startFallbackWorklet() {
+async function startFallbackWorklet(cloud = false) {
   await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
   processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
   sourceNode.connect(processorNode);
@@ -193,13 +193,20 @@ async function startFallbackWorklet() {
   processorNode.connect(silentGainNode);
   silentGainNode.connect(audioCtx.destination);
 
-  const samplesPerChunk = Math.round(audioCtx.sampleRate * 3.0);
+  const rate = audioCtx.sampleRate;
+  let quiet = 0;
   processorNode.port.onmessage = (ev) => {
     if (!currentTabId || !ev.data) return;
     const ch = ev.data;
     fallbackChunks.push(ch);
     fallbackCollected += ch.length;
-    if (fallbackCollected >= samplesPerChunk) {
+    if (cloud) {
+      let energy = 0;
+      for (const value of ch) energy += value * value;
+      quiet = energy < ch.length * 0.000001 ? quiet + ch.length : 0;
+    }
+    if (shouldFlush(cloud, fallbackCollected / rate, quiet / rate)) {
+      quiet = 0;
       const toProcess = fallbackChunks;
       fallbackChunks = [];
       fallbackCollected = 0;
@@ -287,7 +294,11 @@ async function startSileroVad() {
   else await instance.destroy();
 }
 
-async function startCapture(streamId, tabId) {
+function shouldFlush(cloud, seconds, silence) {
+  return cloud ? seconds >= 8 || (seconds >= 5 && silence >= 0.22) : seconds >= 3;
+}
+
+async function startCapture(streamId, tabId, cloud) {
   stopCapture();
   currentTabId = tabId;
 
@@ -322,7 +333,8 @@ async function startCapture(streamId, tabId) {
 
   if (audioCtx.state !== "running") throw Error("Chrome chưa cho chạy âm thanh. Hãy phát video và thử lại.");
   try {
-    await startFallbackWorklet();
+    await startFallbackWorklet(cloud);
+    if (cloud) return {vadEngine:"pcm-cloud"};
   } catch (err) {
     console.warn("PCM unavailable", err);
     await startSileroVad();
@@ -352,7 +364,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== "offscreen") return false;
 
   if (msg.type === "SUBVIDEO_OFFSCREEN_START") {
-    startCapture(msg.streamId, msg.tabId)
+    startCapture(msg.streamId, msg.tabId, msg.cloud)
       .then((info) => sendResponse({ ok: true, ...(info || {}) }))
       .catch((err) => {
         stopCapture();

@@ -30,4 +30,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: |
-          gh release create v0.4.6-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.6.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.6 Preview" --notes "Sửa mất phụ đề khi bật nghe sau khi dịch trang, bổ sung bộ đếm hiển thị và phụ đề toàn màn hình. Chưa kiểm tra với Groq thật."
+          gh release create v0.4.7-preview.1 dist/SubVideo-Voice-Setup.exe dist/subvideo-extension-v0.4.7.zip --target "$env:GITHUB_SHA" --prerelease --title "SubVideo 0.4.7 Preview" --notes "Điều tiết Whisper Cloud, tôn trọng Retry-After, chuyển API dịch văn bản đã cấu hình và hiển thị hạn mức. Bản thử nghiệm, chưa xác minh bằng khóa khách hàng."

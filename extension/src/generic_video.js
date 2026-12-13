@@ -367,7 +367,7 @@
         if (token !== runToken || !settings.enabled) break;
         if (!resp.ok) {
           const isRateLimit = resp.status === 429 || String(resp.error || "").includes("429");
-          retryAfterTs = Date.now() + (isRateLimit ? 10000 : 5000);
+          retryAfterTs = Date.now() + (resp.retryAfterMs || (isRateLimit ? 10000 : 5000));
           window.SubVideoOverlay.setEnabledState(true, "error");
           window.SubVideoOverlay.setStatus(resp.error || "Lỗi dịch phụ đề.", { isError: true });
           break;

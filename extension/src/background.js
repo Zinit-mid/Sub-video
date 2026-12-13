@@ -127,6 +127,7 @@ function sendLive(tabId, payload) {
   if (payload.info) liveStats.status = payload.info;
   if (payload.source && !payload.vi) liveStats.status = "Đang dịch…";
   if (payload.vi && payload.final) {
+    liveStats.error = "";
     liveStats.translated++;
     liveStats.status = "Đã nhận bản dịch";
   }
@@ -151,6 +152,47 @@ let whisperContext = [];
 let asrBusy = false;
 // Lưu thời điểm tạm nghỉ (cooldown) theo từng profile khi gặp 429/503 quá tải
 const profileCooldownUntil = new Map();
+const limits = {asr:0, chat:0};
+const quota = {};
+const liveCache = new Map();
+let sessionId = 0, nextAsr = 0, retryTimer, chatTimer;
+const limitsReady = chrome.storage?.session?.get("svRateLimits").then(data => {
+  for (const name of ["asr","chat"]) limits[name] = Math.max(limits[name], Number(data?.svRateLimits?.[name]) || 0);
+}).catch(() => {});
+function retryDelay(resp) {
+  const raw = resp.headers?.get("retry-after")?.trim();
+  if (!raw) return 60000;
+  const delay = /^\d+(\.\d+)?$/.test(raw) ? Number(raw)*1000 : Date.parse(raw)-Date.now();
+  return Number.isFinite(delay) && delay>0 ? Math.max(1000,Math.ceil(delay)) : 60000;
+}
+function noteGroq(kind, resp) {
+  const left = resp.headers?.get("x-ratelimit-remaining-requests");
+  if (left != null && /^\d+$/.test(left)) quota[kind] = Number(left);
+  if (resp.status === 429 || left === "0") {
+    let delay = retryDelay(resp);
+    const reset = resp.headers?.get("x-ratelimit-reset-requests");
+    if (left === "0" && reset) {
+      const scale = {d:86400000,h:3600000,m:60000,s:1000,ms:1};
+      const resetMs = Array.from(reset.matchAll(/([\d.]+)(ms|d|h|m|s)/g))
+        .reduce((sum,m)=>sum+Number(m[1])*scale[m[2]],0);
+      if (Number.isFinite(resetMs)) delay = Math.max(delay,resetMs);
+    }
+    limits[kind] = Math.max(limits[kind],Date.now()+delay);
+    void chrome.storage?.session?.set({svRateLimits:{...limits}}).catch(()=>{});
+  }
+}
+function rateError(until) {
+  const retryAfterMs = Math.max(1000, until-Date.now());
+  return {ok:false,status:429,retryAfterMs,error:"Đã đạt hạn mức. Tự thử lại sau " + Math.ceil(retryAfterMs/1000) + " giây."};
+}
+function rememberLive(key, value) {
+  if (!value) return;
+  if (liveCache.size >= 128) liveCache.delete(liveCache.keys().next().value);
+  liveCache.set(key,value);
+}
+function availableAt(p) {
+  return Math.max(profileCooldownUntil.get(p.id)||0,p.provider==="groq" ? limits.chat : 0);
+}
 
 function isBlockedDrmUrl(rawUrl) {
   try {
@@ -280,6 +322,10 @@ function normalizeProfile(raw, idx = 0) {
     typeof raw?.model === "string" && raw.model.trim() ? raw.model.trim() : preset.defaultModel;
   const customBaseUrl = typeof raw?.customBaseUrl === "string" ? raw.customBaseUrl.trim() : "";
 
+  if (apiKey.startsWith("gsk_") && provider === "gemini") {
+    provider = "groq";
+    model = PROVIDERS.groq.defaultModel;
+  }
   // Tự bảo vệ nếu dán key Claude mà đang để mặc định Gemini
   if (apiKey.startsWith("sk-ant-") && provider === "gemini") {
     provider = "claude";
@@ -749,13 +795,10 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
       error: `Model "${activeModel}" không tồn tại. Hãy đổi tên model trong popup.`,
     };
   }
+  if (resolved.provider === "groq") noteGroq("chat",resp);
   if (resp.status === 429) {
-    return {
-      ok: false,
-      retryable: true,
-      status: 429,
-      error: "API dịch đang chạm giới hạn tốc độ (HTTP 429).",
-    };
+    return rateError(Date.now()+retryDelay(resp));
+
   }
   if (resp.status === 503 || resp.status === 529 || resp.status >= 500) {
     return {
@@ -812,16 +855,16 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     activeProfiles = activeProfiles.slice(0, 1);
   }
 
-  const now = Date.now();
-  // Ưu tiên các API đang khỏe (hết cooldown) theo đúng thứ tự người dùng đặt; API đang cooldown xếp xuống cuối làm phương án chót
-  const readyList = activeProfiles.filter((p) => (profileCooldownUntil.get(p.id) || 0) <= now);
-  const coolingList = activeProfiles.filter((p) => (profileCooldownUntil.get(p.id) || 0) > now);
-  const ordered = [...readyList, ...coolingList];
+  await limitsReady;
+  const ordered = activeProfiles.filter(p => availableAt(p)<=Date.now());
   const hasMultiple = ordered.length > 1;
+  const earliest = () => Math.min(...activeProfiles.map(availableAt));
+  if (!ordered.length) return rateError(earliest());
 
   let lastError = null;
 
   for (const profile of ordered) {
+    if (availableAt(profile)>Date.now()) continue;
     // Nếu có API dự phòng khác, chỉ thử nhanh 1 lần rồi chuyển ngay sang API khác khi bị 429/503; nếu chỉ có 1 API thì thử tối đa 3 lần
     const maxAttempts = hasMultiple ? 1 : 3;
     const backoffMs = [1500, 3500];
@@ -838,9 +881,13 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
       }
 
       lastError = res;
+      if (res.status === 429) {
+        profileCooldownUntil.set(profile.id,Date.now()+res.retryAfterMs);
+        break;
+      }
 
       // Nếu là lỗi quá tải / giới hạn tốc độ / timeout -> đặt cooldown 45s và tự chuyển sang API kế tiếp
-      if (res.retryable) {
+      if (res.retryable && res.status !== 429) {
         if (hasMultiple) {
           profileCooldownUntil.set(profile.id, Date.now() + 45000);
           break;
@@ -855,6 +902,10 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
               maxTokens,
               modelOverride: altModel,
             });
+            if (altRes.status === 429) {
+              profileCooldownUntil.set(profile.id, Date.now()+altRes.retryAfterMs);
+              return altRes;
+            }
             if (altRes.ok) return { ...altRes, provider: profile.provider, profileId: profile.id };
           }
         }
@@ -874,7 +925,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
 
   // Nếu tất cả API đều quá tải và trong đó có Gemini bị 503, thử thêm 1 vòng model dự phòng của Gemini
   for (const profile of ordered) {
-    if (profile.provider !== "gemini") continue;
+    if (profile.provider !== "gemini" || availableAt(profile)>Date.now() || !lastError?.overloaded) continue;
     for (const altModel of GEMINI_FALLBACK_MODELS) {
       if (altModel === profile.model) continue;
       const altRes = await callLlmOnce(profile, profile.apiKey, {
@@ -883,6 +934,11 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
         maxTokens,
         modelOverride: altModel,
       });
+      if (altRes.status === 429) {
+        profileCooldownUntil.set(profile.id, Date.now()+altRes.retryAfterMs);
+        lastError = altRes;
+        break;
+      }
       if (altRes.ok) {
         profileCooldownUntil.delete(profile.id);
         return { ...altRes, provider: profile.provider, profileId: profile.id };
@@ -890,6 +946,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     }
   }
 
+  if (earliest() > Date.now() && (lastError?.status === 429 || activeProfiles.some(p=>p.provider==="groq" && limits.chat>Date.now()))) return rateError(earliest());
   return lastError || { ok: false, status: 503, error: "Tất cả API dịch đều đang quá tải." };
 }
 
@@ -1388,6 +1445,11 @@ async function ensureOffscreenDocument() {
 }
 
 async function stopWhisper() {
+  sessionId++;
+  if (retryTimer) clearTimeout(retryTimer);
+  if (chatTimer) clearTimeout(chatTimer);
+  retryTimer = chatTimer = null;
+  liveCache.clear();
   const prevTab = whisperTabId;
   whisperTabId = null;
   pendingAsrChunk = null;
@@ -1432,11 +1494,13 @@ async function startWhisperForTab(tab, doc) {
   const groqKey = findGroqApiKey(cfg);
   let selectedMode = groqKey ? "groq" : "local";
 
-  if (groqKey) {
+  await limitsReady;
+  if (groqKey && Date.now() >= limits.asr) {
     const check = await fetch("https://api.groq.com/openai/v1/models/whisper-large-v3-turbo", {
       headers: { Authorization: "Bearer " + groqKey }, signal: AbortSignal.timeout(9000)
     });
-    if (!check.ok && ![404,405].includes(check.status)) return { ok: false, error: "Groq Whisper HTTP " + check.status +
+    if (check.status === 429) noteGroq("asr",check);
+    if (!check.ok && ![404,405,429].includes(check.status)) return { ok: false, error: "Groq Whisper HTTP " + check.status +
       ([401,403].includes(check.status) ? " — kiểm tra khóa và quyền dùng mô hình." :
        check.status === 429 ? " — đã chạm giới hạn, hãy thử lại sau." : " — không kiểm tra được mô hình.") };
   }
@@ -1488,6 +1552,7 @@ async function startWhisperForTab(tab, doc) {
   const started = await chrome.runtime.sendMessage({
     target: "offscreen",
     type: "SUBVIDEO_OFFSCREEN_START",
+    cloud: selectedMode === "groq",
     streamId,
     tabId: tab.id,
   });
@@ -1601,6 +1666,8 @@ async function transcribeWithGroq(groqKey, wavBytes) {
     signal: AbortSignal.timeout(25000),
   });
 
+  noteGroq("asr",res);
+  if (res.status === 429) return rateError(limits.asr);
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     let detail = `Groq Whisper lỗi HTTP ${res.status}`;
@@ -1644,6 +1711,7 @@ function buildLiveStreamSystemPrompt(targetLang, cfg) {
 
 async function streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg) {
   const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    signal: AbortSignal.timeout(25000),
     method: "POST",
     headers: {
       Authorization: `Bearer ${groqKey}`,
@@ -1661,6 +1729,7 @@ async function streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cf
     }),
   });
 
+  noteGroq("chat",res);
   if (!res.ok || !res.body) {
     return { ok: false, status: res.status };
   }
@@ -1745,6 +1814,11 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     if (seq < lastDisplayedLiveSeq) return;
     lastDisplayedLiveSeq = seq;
 
+    const cacheKey = JSON.stringify([lang,targetLang,cfg.translationStyle,cfg.glossary,text.trim()]);
+    if (liveCache.has(cacheKey)) {
+      await sendLive(tabId,{type:"SUBVIDEO_LIVE_CAPTION",source:text,vi:liveCache.get(cacheKey),final:true});
+      return;
+    }
     // Hiển thị ngay câu gốc lên màn hình trong lúc chờ stream bản dịch
     await sendLive(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
@@ -1757,11 +1831,12 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
 
     // Ưu tiên dịch Streaming siêu tốc bằng Groq llama-3.1-8b-instant
     const groqKey = findGroqApiKey(cfg);
-    if (groqKey) {
-      const streamRes = await streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg);
+    if (groqKey && Date.now() >= limits.chat) {
+      const streamRes = await streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg).catch(() => ({ok:false}));
       if (streamRes.aborted || !whisperTabId || tabId !== whisperTabId) return;
       if (streamRes.ok && streamRes.text) {
         if (seq < lastDisplayedLiveSeq) return;
+        rememberLive(cacheKey,streamRes.text);
         whisperContext.push({ orig: text, trans: streamRes.text });
         if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
         await sendLive(tabId, {
@@ -1787,6 +1862,16 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     });
 
     if (!whisperTabId || tabId !== whisperTabId) return;
+    if (!trRes.ok && trRes.status === 429 && seq === lastDisplayedLiveSeq) {
+      const session = sessionId;
+      if (chatTimer) clearTimeout(chatTimer);
+      chatTimer = setTimeout(() => {
+        chatTimer = null;
+        if (session === sessionId && seq === lastDisplayedLiveSeq) void translateAndDisplayLive(tabId,seq,text,lang);
+      },Math.min(trRes.retryAfterMs || 60000,2147483000));
+      await liveStatus(tabId,{info:trRes.error});
+      return;
+    }
     if (!trRes.ok) {
       await sendLive(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
@@ -1799,6 +1884,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     lastDisplayedLiveSeq = seq;
 
     const vi = (trRes.data && trRes.data.items && trRes.data.items[0] && trRes.data.items[0].vi) || text;
+    if (vi !== text) rememberLive(cacheKey,vi);
     whisperContext.push({ orig: text, trans: vi });
     if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
 
@@ -1816,10 +1902,12 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
 
 async function handleAsrChunk(tabId, wavBase64) {
   if (!whisperTabId || tabId !== whisperTabId) return;
-  if (asrBusy) {
+  if (asrBusy || retryTimer) {
+    if (pendingAsrChunk) liveStats.skipped = (liveStats.skipped||0)+1;
     pendingAsrChunk = { tabId, wavBase64 };
     return;
   }
+  const session = sessionId;
   asrBusy = true;
   try {
     void liveStatus(tabId, {info:"Đang nhận dạng giọng nói…"});
@@ -1831,9 +1919,29 @@ async function handleAsrChunk(tabId, wavBase64) {
     let lang = "";
     let segments = [];
 
-    if (whisperAsrMode === "groq" && groqKey) {
+    if (session !== sessionId) return;
+    if (whisperAsrMode === "groq") {
+      if (!groqKey) throw Error("Hãy lưu lại khóa Groq để tiếp tục nghe.");
+      await limitsReady;
+      if (session !== sessionId) return;
+      const wait = Math.max(limits.asr, nextAsr) - Date.now();
+      if (wait>0) {
+        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64};
+        retryTimer = setTimeout(() => {
+          retryTimer = null;
+          if (session === sessionId) drainAudio();
+        }, Math.min(wait, 2147483000));
+        if (limits.asr>Date.now()) void liveStatus(tabId,{info:rateError(limits.asr).error});
+        return;
+      }
+      nextAsr = Date.now()+4100;
       const groqRes = await transcribeWithGroq(groqKey, bytes);
       if (!whisperTabId || tabId !== whisperTabId) return;
+      if (session !== sessionId) return;
+      if (groqRes.status === 429) {
+        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64};
+        return;
+      }
       if (!groqRes.ok) {
         await sendLive(tabId, {
           type: "SUBVIDEO_LIVE_CAPTION",
@@ -1873,15 +1981,19 @@ async function handleAsrChunk(tabId, wavBase64) {
   } catch (err) {
     await liveStatus(tabId, {error:"Lỗi nhận dạng Whisper: " + err.message});
   } finally {
-    asrBusy = false;
-    if (pendingAsrChunk && whisperTabId === pendingAsrChunk.tabId) {
-      const next = pendingAsrChunk;
-      pendingAsrChunk = null;
-      void handleAsrChunk(next.tabId, next.wavBase64);
-    } else {
-      pendingAsrChunk = null;
+    if (session === sessionId) {
+      asrBusy = false;
+      drainAudio();
     }
   }
+}
+
+// Keep only the newest pending audio so recovery does not replay a long backlog.
+function drainAudio() {
+  if (retryTimer || asrBusy || !pendingAsrChunk) return;
+  const next = pendingAsrChunk;
+  pendingAsrChunk = null;
+  if (whisperTabId === next.tabId) void handleAsrChunk(next.tabId, next.wavBase64);
 }
 
 chrome.tabs.onUpdated.addListener((id, change) => {
@@ -2242,7 +2354,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SV_STATS": {
         const [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-        sendResponse({ok:true, active:!!whisperTabId, stats:tab?.id === liveStats.id ? liveStats : null});
+        sendResponse({ok:true, active:!!whisperTabId, stats:tab?.id === liveStats.id ? {...liveStats,limits,quota} : null});
         return;
       }
       case "SV_LEVEL": {
