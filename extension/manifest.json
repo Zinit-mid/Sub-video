@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SubVideo",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Dịch phụ đề đa ngôn ngữ & song ngữ trực tiếp trong Chrome cho YouTube & video HTML5, kèm lồng tiếng Việt (VieNeu-TTS) và Whisper.",
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
@@ -28,6 +28,7 @@
     "https://api.deepseek.com/*",
     "https://openrouter.ai/*",
     "https://api.gumroad.com/*",
+    "https://subvideo-pay.minhloi8385.workers.dev/*",
     "http://127.0.0.1/*"
   ],
   "background": {

@@ -39,6 +39,7 @@ const proCard = document.getElementById("proCard");
 const proBadge = document.getElementById("proBadge");
 const proFreeBox = document.getElementById("proFreeBox");
 const proCheckoutLink = document.getElementById("proCheckoutLink");
+const proVietQrBtn = document.getElementById("proVietQrBtn");
 const proKeyInput = document.getElementById("proKeyInput");
 const proActivateBtn = document.getElementById("proActivateBtn");
 const proActiveBox = document.getElementById("proActiveBox");
@@ -669,6 +670,12 @@ async function activateProKey() {
 
   proActivateBtn.disabled = false;
   proActivateBtn.textContent = tr("proBtnActivate");
+}
+
+if (proVietQrBtn) {
+  proVietQrBtn.addEventListener("click", () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL("pay/vietqr.html") });
+  });
 }
 
 proActivateBtn.addEventListener("click", () => void activateProKey());

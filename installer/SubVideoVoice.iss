@@ -3,7 +3,7 @@
 ; Không cần quyền Admin (cài vào %LOCALAPPDATA%\SubVideoVoice).
 
 #define MyAppName "SubVideo Voice"
-#define MyAppVersion "0.4.1"
+#define MyAppVersion "0.4.2"
 #define MyAppPublisher "SubVideo"
 #define MyAppURL "https://github.com/Zinit-mid/Sub-video"
 

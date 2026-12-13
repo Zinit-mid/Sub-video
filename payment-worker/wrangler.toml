@@ -1,0 +1,21 @@
+name = "subvideo-pay"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# Sau khi tạo KV Namespace trên Cloudflare (xem README.md), dán id vào đây:
+[[kv_namespaces]]
+binding = "SUBVIDEO_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+
+[vars]
+# Điền thông tin ngân hàng nhận tiền của bạn (dùng mã ngân hàng chuẩn SePay/VietQR: MB, ACB, VCB, TCB, TPB, VPB, BIDV, ICB...)
+BANK_CODE = "MB"
+BANK_ACCOUNT = "REPLACE_WITH_YOUR_ACCOUNT_NUMBER"
+BANK_OWNER = "REPLACE_WITH_YOUR_FULL_NAME"
+PRO_PRICE_VND = "75000"
+ORDER_PREFIX = "SVPRO"
+MAX_LICENSE_USES = "5"
+
+# LƯU Ý: KHÔNG điền SEPAY_API_KEY vào file này.
+# Hãy đặt SEPAY_API_KEY trong Cloudflare Dashboard -> Workers -> Settings -> Variables and Secrets (chọn Encrypt/Secret)
+# hoặc chạy: npx wrangler secret put SEPAY_API_KEY

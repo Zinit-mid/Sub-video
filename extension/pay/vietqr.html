@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SubVideo Pro — Thanh toán chuyển khoản Việt Nam (VietQR)</title>
+  <link rel="stylesheet" href="vietqr.css" />
+</head>
+<body>
+  <main class="wrap">
+    <header class="head">
+      <div class="brand">
+        <span class="logo">▶</span>
+        <div>
+          <h1>SubVideo Pro — Chuyển khoản Việt Nam (VietQR)</h1>
+          <p class="sub">Thanh toán 1 lần dùng trọn đời · Tự động kích hoạt trong 3–5 giây (24/7)</p>
+        </div>
+      </div>
+    </header>
+
+    <section id="loadingCard" class="card center">
+      <div class="spinner"></div>
+      <p>Đang tạo mã đơn hàng &amp; mã QR ngân hàng...</p>
+    </section>
+
+    <section id="errorCard" class="card hidden">
+      <h2 class="err-title">Chưa thể tạo mã QR</h2>
+      <p id="errorText" class="err-desc"></p>
+      <div class="actions">
+        <button type="button" id="retryBtn" class="btn-primary">Thử lại</button>
+        <a
+          id="fallbackGumroadLink"
+          href="https://minhloi5.gumroad.com/l/subvideo-pro?wanted=true"
+          target="_blank"
+          rel="noopener"
+          class="btn-secondary"
+        >Thanh toán quốc tế qua Gumroad ($2.99) ↗</a>
+      </div>
+    </section>
+
+    <section id="payCard" class="card hidden">
+      <div class="pay-grid">
+        <div class="qr-panel">
+          <div class="qr-box">
+            <img id="qrImage" alt="Mã VietQR thanh toán SubVideo Pro" />
+          </div>
+          <p class="qr-note">Mở app ngân hàng bất kỳ tại Việt Nam và quét mã QR trên</p>
+        </div>
+
+        <div class="info-panel">
+          <div class="status-pill" id="statusPill">
+            <span class="pulse"></span>
+            <span id="statusText">Đang chờ chuyển khoản tự động...</span>
+            <span id="countdownText" class="countdown">15:00</span>
+          </div>
+
+          <div class="info-row">
+            <span class="lbl">Ngân hàng</span>
+            <strong id="bankCodeVal">—</strong>
+          </div>
+          <div class="info-row">
+            <span class="lbl">Chủ tài khoản</span>
+            <strong id="bankOwnerVal">—</strong>
+          </div>
+          <div class="info-row">
+            <span class="lbl">Số tài khoản</span>
+            <div class="val-copy">
+              <strong id="bankAccountVal">—</strong>
+              <button type="button" class="btn-mini" data-copy="bankAccountVal">Chép</button>
+            </div>
+          </div>
+          <div class="info-row">
+            <span class="lbl">Số tiền</span>
+            <div class="val-copy">
+              <strong id="amountVal" class="amount">—</strong>
+              <button type="button" class="btn-mini" data-copy="amountRaw">Chép</button>
+            </div>
+          </div>
+          <div class="info-row highlight">
+            <span class="lbl">Nội dung chuyển khoản (Bắt buộc giữ đúng)</span>
+            <div class="val-copy">
+              <strong id="orderCodeVal" class="memo">—</strong>
+              <button type="button" class="btn-mini" data-copy="orderCodeVal">Chép</button>
+            </div>
+          </div>
+
+          <div class="tips">
+            <ul>
+              <li>Giữ nguyên <strong>đúng số tiền</strong> và <strong>nội dung chuyển khoản</strong> để hệ thống tự nhận diện sau 3–5 giây.</li>
+              <li>Không cần đóng trang này; khi tiền vào tài khoản, <strong>SubVideo Pro sẽ tự kích hoạt ngay</strong> và hiện mã License Key để bạn lưu lại (dùng tối đa 5 máy).</li>
+            </ul>
+          </div>
+
+          <div class="actions">
+            <button type="button" id="checkNowBtn" class="btn-primary">Tôi đã chuyển khoản — Kiểm tra ngay</button>
+            <button type="button" id="newOrderBtn" class="btn-secondary">Tạo mã mới</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="successCard" class="card success-card hidden">
+      <div class="success-icon">✓</div>
+      <h2>Thanh toán thành công — Đã kích hoạt SubVideo Pro!</h2>
+      <p class="sub">Toàn bộ tính năng Pro (Song ngữ, 9 ngôn ngữ, Web ngoài, Silero VAD + Groq Whisper, Lồng tiếng Việt, nhiều API dự phòng) đã mở khóa ngay lập tức.</p>
+
+      <div class="key-box">
+        <span class="lbl">Mã bản quyền của bạn (hãy lưu lại để dùng tối đa 5 thiết bị):</span>
+        <div class="val-copy">
+          <code id="issuedKeyVal">—</code>
+          <button type="button" id="copyKeyBtn" class="btn-primary">Chép mã</button>
+        </div>
+      </div>
+
+      <p id="activateNote" class="note-ok"></p>
+    </section>
+  </main>
+
+  <script src="vietqr.js"></script>
+</body>
+</html>

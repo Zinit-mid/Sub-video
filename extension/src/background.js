@@ -425,6 +425,137 @@ async function verifyGumroadKey(rawKey, { incrementUses = true } = {}) {
   return { ok: true, isPro: true, proLicense: licenseObj };
 }
 
+// Sau khi deploy Cloudflare Worker trong thư mục payment-worker/, dán URL Worker vào đây (không có dấu / cuối):
+// Ví dụ: "https://subvideo-pay.minhloi.workers.dev"
+const VIETQR_API_BASE = "https://subvideo-pay.minhloi8385.workers.dev";
+
+async function getOrCreateDeviceId() {
+  const stored = await chrome.storage.local.get(["subvideoDeviceId"]);
+  if (stored.subvideoDeviceId && typeof stored.subvideoDeviceId === "string") {
+    return stored.subvideoDeviceId;
+  }
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  const id = `dv_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
+  await chrome.storage.local.set({ subvideoDeviceId: id });
+  return id;
+}
+
+function isVietQrKey(rawKey) {
+  return /^SVVN-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(String(rawKey || "").trim());
+}
+
+function getVietQrApiBase() {
+  return String(VIETQR_API_BASE || "").trim().replace(/\/+$/, "");
+}
+
+async function verifyVietQrKey(rawKey, { incrementUses = true } = {}) {
+  const licenseKey = String(rawKey || "").trim().toUpperCase();
+  const base = getVietQrApiBase();
+  if (!base) {
+    return {
+      ok: false,
+      error: "Chưa cấu hình máy chủ VietQR (VIETQR_API_BASE). Hãy deploy payment-worker lên Cloudflare trước.",
+    };
+  }
+
+  const deviceId = await getOrCreateDeviceId();
+  let resp;
+  try {
+    resp = await fetch(`${base}/api/license/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ licenseKey, deviceId, incrementUses }),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      networkError: true,
+      error: `Không kết nối được máy chủ xác thực VietQR: ${err.message || err}`,
+    };
+  }
+
+  let data = null;
+  try {
+    data = await resp.json();
+  } catch (_e) {
+    return { ok: false, error: `Phản hồi máy chủ VietQR không hợp lệ (HTTP ${resp.status}).` };
+  }
+
+  if (!resp.ok || !data || !data.ok || !data.active) {
+    return {
+      ok: false,
+      invalid: resp.status === 403 || resp.status === 404 || Boolean(data && data.revoked),
+      error: (data && data.error) || "Mã bản quyền VietQR không hợp lệ.",
+    };
+  }
+
+  const licenseObj = {
+    active: true,
+    provider: "vietqr",
+    key: licenseKey,
+    keyMasked: data.keyMasked || maskLicenseKey(licenseKey),
+    email: data.orderCode ? `VietQR · ${data.orderCode}` : "VietQR",
+    verifiedAt: Date.now(),
+    uses: Number(data.uses) || 1,
+  };
+  await chrome.storage.local.set({ proLicense: licenseObj });
+  return { ok: true, isPro: true, proLicense: licenseObj };
+}
+
+async function verifyProLicenseKey(rawKey, opts = { incrementUses: true }) {
+  if (isVietQrKey(rawKey)) {
+    return verifyVietQrKey(rawKey, opts);
+  }
+  return verifyGumroadKey(rawKey, opts);
+}
+
+async function createVietQrOrder() {
+  const base = getVietQrApiBase();
+  if (!base) {
+    return {
+      ok: false,
+      notConfigured: true,
+      error:
+        "Thanh toán VietQR tự động chưa được gắn URL Cloudflare Worker. Chủ tiện ích hãy deploy thư mục payment-worker/ rồi dán URL vào VIETQR_API_BASE.",
+    };
+  }
+
+  const deviceId = await getOrCreateDeviceId();
+  try {
+    const resp = await fetch(`${base}/api/orders/create`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ deviceId }),
+    });
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.ok) {
+      return { ok: false, error: (data && data.error) || `Không tạo được đơn VietQR (HTTP ${resp.status}).` };
+    }
+    return data;
+  } catch (err) {
+    return { ok: false, error: `Lỗi kết nối máy chủ VietQR: ${err.message || err}` };
+  }
+}
+
+async function checkVietQrOrder(orderCode) {
+  const base = getVietQrApiBase();
+  if (!base) return { ok: false, notConfigured: true, error: "Chưa cấu hình máy chủ VietQR." };
+  const code = String(orderCode || "").trim().toUpperCase();
+  if (!code) return { ok: false, error: "Thiếu mã đơn hàng." };
+
+  try {
+    const resp = await fetch(`${base}/api/orders/status?code=${encodeURIComponent(code)}`);
+    const data = await resp.json().catch(() => null);
+    if (!resp.ok || !data || !data.ok) {
+      return { ok: false, error: (data && data.error) || `Lỗi kiểm tra đơn (HTTP ${resp.status}).` };
+    }
+    return data;
+  } catch (err) {
+    return { ok: false, error: `Lỗi kết nối máy chủ VietQR: ${err.message || err}` };
+  }
+}
+
 async function refreshProLicenseIfNeeded() {
   try {
     const stored = await chrome.storage.local.get(["proLicense"]);
@@ -433,7 +564,7 @@ async function refreshProLicenseIfNeeded() {
     const ageMs = Date.now() - (Number(lic.verifiedAt) || 0);
     if (ageMs < 24 * 60 * 60 * 1000) return;
 
-    const res = await verifyGumroadKey(lic.key, { incrementUses: false });
+    const res = await verifyProLicenseKey(lic.key, { incrementUses: false });
     if (!res.ok && res.invalid) {
       await chrome.storage.local.set({
         proLicense: null,
@@ -1687,13 +1818,25 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
 
       case "SUBVIDEO_ACTIVATE_PRO": {
-        const res = await verifyGumroadKey(msg.licenseKey, { incrementUses: true });
+        const res = await verifyProLicenseKey(msg.licenseKey, { incrementUses: true });
         if (res.ok) {
           const settings = await getSettings();
           sendResponse({ ...res, settings });
         } else {
           sendResponse(res);
         }
+        return;
+      }
+
+      case "SUBVIDEO_CREATE_VIETQR_ORDER": {
+        const res = await createVietQrOrder();
+        sendResponse(res);
+        return;
+      }
+
+      case "SUBVIDEO_CHECK_VIETQR_ORDER": {
+        const res = await checkVietQrOrder(msg.orderCode);
+        sendResponse(res);
         return;
       }
 
