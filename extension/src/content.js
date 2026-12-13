@@ -53,6 +53,22 @@
   let trackFallbackTimer = null;
   let lastRenderedKey = "";
   let whisperActive = false;
+  let autoRequested = false;
+  function stopLive() {
+    autoRequested = false;
+    if (whisperActive) void sendRuntimeMessage({type:"SV_END"});
+    whisperActive = false;
+  }
+  async function tryAuto() {
+    if (!autoRequested || whisperActive || sentences.length || !settings.enabled) return;
+    autoRequested = false;
+    window.SubVideoOverlay.setStatus("Đang kiểm tra Whisper và quyền thu âm…");
+    const reply = await sendRuntimeMessage({type:"SV_AUTO"});
+    if (!reply?.ok) window.SubVideoOverlay.setStatus(reply?.error || "Lỗi bật Whisper", {isError:true});
+  }
+  window.addEventListener("pagehide", stopLive);
+  document.addEventListener("encrypted", stopLive, true);
+
 
   function formatRuntimeError(raw) {
     const str = String(raw || "");
@@ -151,6 +167,7 @@
   }
 
   function clearVideoState() {
+    if (whisperActive) stopLive();
     runToken += 1;
     currentTracks = [];
     selectedTrack = null;
@@ -219,6 +236,7 @@
   async function toggleSubtitles() {
     const nextEnabled = !settings.enabled;
     settings.enabled = nextEnabled;
+    if (!nextEnabled) stopLive();
     if (!nextEnabled && settings.dubbingEnabled) {
       settings.dubbingEnabled = false;
       audioSync.setEnabled(false);
@@ -381,6 +399,12 @@
     if (token !== runToken || !settings.enabled) return;
     const pick = pickBestTrack(currentTracks);
     if (!pick) {
+      if (autoRequested) {
+        setTimeout(() => {
+          if (token === runToken && !currentTracks.length && !document.querySelector("video")?.mediaKeys) void tryAuto();
+        }, 1400);
+        return;
+      }
       window.SubVideoOverlay.setEnabledState(true, "error");
       window.SubVideoOverlay.setStatus(
         "Video này không có phụ đề — bạn có thể mở popup tiện ích để bật Whisper nghe trực tiếp.",
@@ -919,9 +943,18 @@
   });
 
   // Lắng nghe phụ đề trực tiếp từ chế độ Whisper (Mốc 3.2)
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || typeof msg.type !== "string") return;
+    if (msg.type === "SV_ACTIVATE") {
+      autoRequested = !!msg.auto;
+      settings.enabled = true;
+      reply({ok:true});
+      void startForCurrentVideo();
+      return;
+    }
+    if (msg.type === "SUBVIDEO_WHISPER_STATE" || msg.type === "SUBVIDEO_LIVE_CAPTION") reply({ok:true});
     if (msg.type === "SUBVIDEO_WHISPER_STATE") {
+      autoRequested = false;
       whisperActive = Boolean(msg.active);
       mountOverlay();
       if (whisperActive) {
@@ -935,12 +968,14 @@
     } else if (msg.type === "SUBVIDEO_LIVE_CAPTION") {
       whisperActive = true;
       mountOverlay();
+      if (msg.info) { window.SubVideoOverlay.setStatus(msg.info); return; }
       if (msg.error) {
         window.SubVideoOverlay.setStatus(msg.error, { isError: true });
         return;
       }
       if (msg.vi || msg.source) {
-        window.SubVideoOverlay.clearStatus();
+        if (msg.streaming && !msg.vi) window.SubVideoOverlay.setStatus("Đang dịch…");
+        else window.SubVideoOverlay.clearStatus();
         const mainText = msg.vi || msg.source || "";
         const subText = msg.vi && (settings.bilingual || msg.streaming) ? msg.source || "" : "";
         window.SubVideoOverlay.setSubtitle(mainText, subText);

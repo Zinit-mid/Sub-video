@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SubVideo",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Dịch phụ đề đa ngôn ngữ & song ngữ trực tiếp trong Chrome cho YouTube & video HTML5, kèm lồng tiếng Việt (VieNeu-TTS) và Whisper.",
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
@@ -11,6 +11,7 @@
     "48": "icons/icon48.png",
     "128": "icons/icon128.png"
   },
+  "minimum_chrome_version": "116",
   "permissions": [
     "storage",
     "activeTab",

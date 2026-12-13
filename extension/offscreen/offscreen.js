@@ -290,6 +290,14 @@ async function startCapture(streamId, tabId) {
     video: false,
   });
 
+  for (const track of activeStream.getAudioTracks()) {
+    track.addEventListener("ended", () => {
+      if (currentTabId === tabId) {
+        stopCapture();
+        void chrome.runtime.sendMessage({type:"SV_CAPTURE_ENDED", tabId});
+      }
+    }, {once:true});
+  }
   audioCtx = new AudioContext();
   if (audioCtx.state === "suspended") {
     try {
@@ -310,6 +318,16 @@ async function startCapture(streamId, tabId) {
     return { vadEngine: "fallback-worklet" };
   }
 }
+
+// Keep MV3 session state alive during long silences. Stop orphaned streams.
+setInterval(async () => {
+  const tabId = currentTabId;
+  if (!tabId) return;
+  try {
+    const reply = await chrome.runtime.sendMessage({type:"SV_CAPTURE_CHECK", tabId});
+    if (currentTabId === tabId && !reply?.ok) stopCapture();
+  } catch { if (currentTabId === tabId) stopCapture(); }
+}, 20000);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== "offscreen") return false;

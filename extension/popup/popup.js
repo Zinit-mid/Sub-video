@@ -604,12 +604,12 @@ activateSiteBtn.addEventListener("click", async () => {
     return;
   }
   showBox(pageActionMsg, tr("msgActivatingSite"));
-  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC" });
+  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC", auto: document.getElementById("autoListen").checked });
   if (!res.ok) {
     showBox(pageActionMsg, res.error || tr("msgActivateFailed"), true);
     if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
   } else if (res.isYouTube) {
-    showBox(pageActionMsg, tr("msgYouTubeReady"));
+    showBox(pageActionMsg, res.auto ? "Đang kiểm tra phụ đề YouTube…" : tr("msgYouTubeReady"));
   } else {
     showBox(pageActionMsg, tr("msgInjectedSite"));
   }
