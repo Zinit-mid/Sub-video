@@ -25,7 +25,7 @@ const dubLangNote = document.getElementById("dubLangNote");
 const dubControls = document.getElementById("dubControls");
 const dubReadyBox = document.getElementById("dubReadyBox");
 const dubInstallBox = document.getElementById("dubInstallBox");
-const retryLocalBtn = document.getElementById("retryLocalBtn");
+const voiceLink = document.getElementById("downloadVoiceLink");
 const vieneuVoiceSelect = document.getElementById("vieneuVoice");
 const previewVoiceBtn = document.getElementById("previewVoiceBtn");
 const checkLocalBtn = document.getElementById("checkLocalBtn");
@@ -212,6 +212,12 @@ function focusProCard(message) {
 function applyUiLanguage(lang) {
   currentUiLang = window.SubVideoI18n ? window.SubVideoI18n.normalizeLang(lang) : "vi";
   document.documentElement.lang = currentUiLang;
+  const vi = currentUiLang === "vi";
+  document.getElementById("audioDisclosure").textContent = vi
+    ? "Khi bật nghe và đã lưu khóa Groq, âm thanh cả tab và phần đọc trước của video được gửi tới Groq. Nếu không có khóa Groq, Whisper chạy trên máy. Văn bản được gửi tới API dịch đã chọn hoặc dự phòng."
+    : "When listening is enabled with a saved Groq key, tab audio and eligible video audio read ahead are sent to Groq. Without that key, Whisper runs locally. Text goes to your selected or backup translation provider.";
+  document.getElementById("autoListenLabel").textContent = vi ? "Tự nghe nếu thiếu phụ đề khi bấm Dịch trang web này" : "Listen if captions are missing when I translate this page";
+  document.getElementById("privacyLink").textContent = vi ? "Quyền riêng tư" : "Privacy policy";
   uiLangSelect.value = currentUiLang;
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -490,7 +496,29 @@ keyLinksToggle.addEventListener("click", () => {
   keyLinksMenu.classList.toggle("hidden");
 });
 
-retryLocalBtn.addEventListener("click", () => void refreshLocalHealth());
+let checkingVoice = false;
+async function watchSetup() {
+  const {voiceSetupUntil} = await chrome.storage.local.get("voiceSetupUntil");
+  if (!voiceSetupUntil || Date.now() >= voiceSetupUntil || checkingVoice) return;
+  checkingVoice = true;
+  const progress = document.getElementById("voiceProgress");
+  progress.textContent = currentUiLang === "vi"
+    ? "Mở tệp vừa tải trong danh sách tải xuống (Ctrl+J). Đang chờ kết nối…"
+    : "Open the downloaded file (Ctrl+J). Waiting for connection…";
+  try {
+    const res = await sendMsg({type:"SUBVIDEO_LOCAL_HEALTH"});
+    if (res.ok && res.data?.vieneu?.installed) {
+      await chrome.storage.local.remove("voiceSetupUntil");
+      progress.textContent = "";
+      applyLocalHealthData(res.data);
+      return;
+    }
+  } finally { checkingVoice = false; }
+  setTimeout(watchSetup, 5000);
+}
+voiceLink.addEventListener("click", () => {
+  void chrome.storage.local.set({voiceSetupUntil:Date.now()+3600000}).then(watchSetup);
+});
 
 uiLangSelect.addEventListener("change", async () => {
   const nextLang = uiLangSelect.value;
@@ -604,12 +632,12 @@ activateSiteBtn.addEventListener("click", async () => {
     return;
   }
   showBox(pageActionMsg, tr("msgActivatingSite"));
-  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC" });
+  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC", auto: document.getElementById("autoListen").checked });
   if (!res.ok) {
     showBox(pageActionMsg, res.error || tr("msgActivateFailed"), true);
     if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
   } else if (res.isYouTube) {
-    showBox(pageActionMsg, tr("msgYouTubeReady"));
+    showBox(pageActionMsg, res.auto ? "Đang kiểm tra phụ đề YouTube…" : tr("msgYouTubeReady"));
   } else {
     showBox(pageActionMsg, tr("msgInjectedSite"));
   }
@@ -839,4 +867,31 @@ async function loadInitial() {
   }
 }
 
-void loadInitial();
+async function showAudioStats() {
+  const {stats, active} = await sendMsg({type:"SV_STATS"});
+  const box = document.getElementById("audioStats");
+  if (typeof active === "boolean" && active !== whisperActive) {
+    whisperActive = active;
+    updateWhisperButton();
+  }
+  if (!stats) { box.textContent = ""; return; }
+  const level = stats.db == null ? "Chưa có mẫu âm thanh" :
+    stats.db < -68 ? "Tab đang im lặng" : "Âm thanh " + stats.db + " dBFS";
+  const messages = [];
+  for (const [key,label] of [["asr","Whisper"],["chat","Groq Chat"]]) {
+    const seconds = Math.ceil(((stats.limits?.[key] || 0)-Date.now())/1000);
+    if (seconds>0) messages.push(label+" đang chờ "+seconds+" giây");
+    const left = stats.quota?.[key];
+    if (left != null) messages.push(label+" còn "+left+" lượt/ngày");
+  }
+  box.textContent = [
+    ...messages,
+    active && Number.isFinite(stats.lag) ? "Độ trễ câu theo mốc video: "+stats.lag+" ms" : "",
+    stats.skipped ? "Bỏ qua "+stats.skipped+" đoạn để theo kịp video" : "",
+    active ? level : "Chưa thu âm",
+    stats.chunks + " đoạn • " + stats.translated + " câu dịch • " + (stats.shown || 0) + " đã hiện",
+    active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""
+  ].filter(Boolean).join(" | ");
+}
+void loadInitial().then(() => { void showAudioStats(); void watchSetup(); });
+setInterval(showAudioStats, 1200);

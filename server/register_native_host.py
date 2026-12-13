@@ -98,12 +98,16 @@ def register_windows(ext_ids: list[str]) -> bool:
         rf"Software\Microsoft\Edge\NativeMessagingHosts\{HOST_NAME}",
         rf"Software\BraveSoftware\Brave-Browser\NativeMessagingHosts\{HOST_NAME}",
     ]
+    registered = 0
     for subkey in reg_keys:
         try:
             with winreg.CreateKey(winreg.HKEY_CURRENT_USER, subkey) as k:
                 winreg.SetValueEx(k, "", 0, winreg.REG_SZ, str(manifest_path.resolve()))
-        except OSError:
-            pass
+            registered += 1
+        except OSError as exc:
+            print(f"Cannot register {subkey}: {exc}")
+    if not registered:
+        raise RuntimeError("Native messaging registration failed")
 
     if ext_ids:
         try:

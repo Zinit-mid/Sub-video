@@ -13,6 +13,7 @@ let audioCtx = null;
 let sourceNode = null;
 let vadInstance = null;
 let currentTabId = null;
+let clockEpoch = 0, firstChunk = true;
 
 // Fallback AudioWorklet (nếu Silero VAD không khởi tạo được)
 let processorNode = null;
@@ -105,7 +106,8 @@ function encodeWavBase64(int16Samples, sampleRate) {
   return btoa(bin);
 }
 
-function emitAudioChunk(int16Samples) {
+let lastSpeech = 0;
+function emitAudioChunk(int16Samples, direct = false) {
   if (!currentTabId || !int16Samples || int16Samples.length < TARGET_SAMPLE_RATE * 0.22) return;
 
   // Bỏ qua đoạn gần như im lặng tuyệt đối
@@ -115,18 +117,28 @@ function emitAudioChunk(int16Samples) {
     sumSq += v * v;
   }
   const rms = Math.sqrt(sumSq / Math.max(1, int16Samples.length));
-  if (rms < 0.0012) return;
+  if (direct) {
+    void chrome.runtime.sendMessage({type:"SV_LEVEL",tabId:currentTabId,
+      db:Math.round(20*Math.log10(Math.max(rms,0.000001)))});
+  }
+  if (rms < 0.0004) return;
+  if (direct && (Date.now() - lastSpeech < 3000 || (isSpeakingNow && Date.now() - lastSpeech < 6000))) return;
+  if (!direct) lastSpeech = Date.now();
 
   const wavBase64 = encodeWavBase64(int16Samples, TARGET_SAMPLE_RATE);
   chrome.runtime.sendMessage({
     type: "SUBVIDEO_ASR_CHUNK",
+    epoch:clockEpoch,
     tabId: currentTabId,
     wavBase64,
     durationMs: Math.round((int16Samples.length / TARGET_SAMPLE_RATE) * 1000),
   });
+  return true;
 }
 
 function stopCapture() {
+  lastSpeech = 0;
+  if (processorNode) processorNode.port.onmessage = null;
   if (vadInstance) {
     const inst = vadInstance;
     vadInstance = null;
@@ -174,7 +186,7 @@ function stopCapture() {
   currentTabId = null;
 }
 
-async function startFallbackWorklet() {
+async function startFallbackWorklet(cloud = false) {
   await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
   processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
   sourceNode.connect(processorNode);
@@ -184,18 +196,26 @@ async function startFallbackWorklet() {
   processorNode.connect(silentGainNode);
   silentGainNode.connect(audioCtx.destination);
 
-  const samplesPerChunk = Math.round(audioCtx.sampleRate * 3.0);
+  const rate = audioCtx.sampleRate;
+  let quiet = 0, epoch = clockEpoch;
   processorNode.port.onmessage = (ev) => {
     if (!currentTabId || !ev.data) return;
+    if (epoch!==clockEpoch) { quiet=0; epoch=clockEpoch; }
     const ch = ev.data;
     fallbackChunks.push(ch);
     fallbackCollected += ch.length;
-    if (fallbackCollected >= samplesPerChunk) {
+    if (cloud) {
+      let energy = 0;
+      for (const value of ch) energy += value * value;
+      quiet = energy < ch.length * 0.000001 ? quiet + ch.length : 0;
+    }
+    if (shouldFlush(cloud, fallbackCollected / rate, quiet / rate, firstChunk)) {
+      quiet = 0;
       const toProcess = fallbackChunks;
       fallbackChunks = [];
       fallbackCollected = 0;
       const pcm16 = downsampleTo16kInt16(toProcess, audioCtx.sampleRate);
-      emitAudioChunk(pcm16);
+      if (emitAudioChunk(pcm16, true)) firstChunk = false;
     }
   };
 }
@@ -212,7 +232,7 @@ async function startSileroVad() {
   isSpeakingNow = false;
   flushedMidSpeech = false;
 
-  vadInstance = await window.vad.MicVAD.new({
+  const instance = await window.vad.MicVAD.new({
     audioContext: ctxRef,
     getStream: async () => streamRef,
     pauseStream: async () => {},
@@ -274,9 +294,17 @@ async function startSileroVad() {
       }
     },
   });
+  if (audioCtx === ctxRef) vadInstance = instance;
+  else await instance.destroy();
 }
 
-async function startCapture(streamId, tabId) {
+function shouldFlush(cloud, seconds, silence, first=false) {
+  if (!cloud) return seconds>=3;
+  if (first) return seconds>=2.2 || (seconds>=1.2 && silence>=0.18);
+  return seconds>=4.5 || (seconds>=4.1 && silence>=0.15);
+}
+
+async function startCapture(streamId, tabId, cloud) {
   stopCapture();
   currentTabId = tabId;
 
@@ -290,6 +318,14 @@ async function startCapture(streamId, tabId) {
     video: false,
   });
 
+  for (const track of activeStream.getAudioTracks()) {
+    track.addEventListener("ended", () => {
+      if (currentTabId === tabId) {
+        stopCapture();
+        void chrome.runtime.sendMessage({type:"SV_CAPTURE_ENDED", tabId});
+      }
+    }, {once:true});
+  }
   audioCtx = new AudioContext();
   if (audioCtx.state === "suspended") {
     try {
@@ -301,21 +337,50 @@ async function startCapture(streamId, tabId) {
   // Nối thẳng ra loa để người dùng không bị mất tiếng gốc của video
   sourceNode.connect(audioCtx.destination);
 
+  if (audioCtx.state !== "running") throw Error("Chrome chưa cho chạy âm thanh. Hãy phát video và thử lại.");
   try {
-    await startSileroVad();
-    return { vadEngine: "silero-v5" };
+    await startFallbackWorklet(cloud);
+    if (cloud) return {vadEngine:"pcm-cloud"};
   } catch (err) {
-    console.warn("[SubVideo] Silero VAD fallback -> AudioWorklet:", err);
-    await startFallbackWorklet();
-    return { vadEngine: "fallback-worklet" };
+    console.warn("PCM unavailable", err);
+    await startSileroVad();
+    return {vadEngine:"silero-v5"};
   }
+  // PCM remains available if Silero stalls or never recognizes quiet voices.
+  const ctx = audioCtx;
+  lastSpeech = Date.now();
+  void startSileroVad().catch(err => {
+    if (ctx === audioCtx) lastSpeech = 0;
+    console.warn("Using PCM", err);
+  });
+  return {vadEngine:"pcm+silero"};
 }
+
+// Keep MV3 session state alive during long silences. Stop orphaned streams.
+setInterval(async () => {
+  const tabId = currentTabId;
+  if (!tabId) return;
+  try {
+    const reply = await chrome.runtime.sendMessage({type:"SV_CAPTURE_CHECK", tabId});
+    if (currentTabId === tabId && !reply?.ok) stopCapture();
+  } catch { if (currentTabId === tabId) stopCapture(); }
+}, 20000);
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.target !== "offscreen") return false;
 
+  if (msg.type === "SV_CLEAR_AUDIO") {
+    clockEpoch = msg.epoch;
+    firstChunk = true;
+    fallbackChunks = [];
+    fallbackCollected = 0;
+    speechFrameBuffer = [];
+    isSpeakingNow = false;
+    sendResponse({ok:true});
+    return false;
+  }
   if (msg.type === "SUBVIDEO_OFFSCREEN_START") {
-    startCapture(msg.streamId, msg.tabId)
+    startCapture(msg.streamId, msg.tabId, msg.cloud)
       .then((info) => sendResponse({ ok: true, ...(info || {}) }))
       .catch((err) => {
         stopCapture();

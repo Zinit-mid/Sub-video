@@ -3,7 +3,7 @@
 ; Không cần quyền Admin (cài vào %LOCALAPPDATA%\SubVideoVoice).
 
 #define MyAppName "SubVideo Voice"
-#define MyAppVersion "0.4.2"
+#define MyAppVersion "0.4.9"
 #define MyAppPublisher "SubVideo"
 #define MyAppURL "https://github.com/Zinit-mid/Sub-video"
 
@@ -22,14 +22,19 @@ Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes
+DisableWelcomePage=yes
+DisableDirPage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+ArchitecturesAllowed=x64compatible
+SetupLogging=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Tasks]
-Name: "autostart"; Description: "Tự khởi động ẩn máy chủ giọng đọc cùng Windows"; GroupDescription: "Tùy chọn khởi động:"
-
 [Files]
+Source: "finish_voice.py"; DestDir: "{app}\installer"; Flags: ignoreversion
+Source: "get_python.ps1"; DestDir: "{app}\installer"; Flags: ignoreversion
 Source: "..\server\*.py"; DestDir: "{app}\server"; Flags: ignoreversion
 Source: "..\server\.env.example"; DestDir: "{app}\server"; Flags: ignoreversion
 Source: "..\run_server_hidden.vbs"; DestDir: "{app}"; Flags: ignoreversion
@@ -47,11 +52,25 @@ Name: "{group}\Dừng SubVideo Voice"; Filename: "{app}\stop_server.bat"; Workin
 Name: "{group}\Liên kết lại với Chrome"; Filename: "{app}\connect_chrome.bat"; WorkingDir: "{app}"
 Name: "{group}\Gỡ cài đặt SubVideo Voice"; Filename: "{uninstallexe}"
 
-[Registry]
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "SubVideoVoice"; ValueData: "wscript.exe ""{app}\run_server_hidden.vbs"""; Flags: uninsdeletevalue; Tasks: autostart
+[Code]
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpReady) and (not WizardSilent) then
+    PostMessage(WizardForm.NextButton.Handle, $00F5, 0, 0);
+end;
 
-[Run]
-Filename: "{app}\installer\setup_on_first_run.bat"; Description: "Cài giọng đọc VieNeu-TTS, tự liên kết Chrome và khởi chạy ngay"; Flags: postinstall nowait skipifsilent
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Code: Integer;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  WizardForm.StatusLabel.Caption := 'SubVideo Voice - Downloading and checking the voice engine...';
+  if not Exec(ExpandConstant('{cmd}'), '/D /C ""' + ExpandConstant('{app}\installer\setup_on_first_run.bat') + '""',
+      ExpandConstant('{app}'), SW_SHOW, ewWaitUntilTerminated, Code) then
+    RaiseException('Cannot launch SubVideo Voice setup.');
+  if Code <> 0 then
+    RaiseException('SubVideo Voice setup failed. See ' + ExpandConstant('{app}\setup.log'));
+end;
 
 [UninstallRun]
 Filename: "{app}\stop_server.bat"; Flags: runhidden skipifdoesntexist

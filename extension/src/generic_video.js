@@ -69,6 +69,26 @@
   let lastPrefetchCheck = 0;
   let lastRenderedKey = "";
   let whisperActive = false;
+  const timing = window.SubVideoTiming?.create({
+    render: renderCurrentSubtitle, send: sendRuntimeMessage, settings:()=>settings,
+    live:()=>whisperActive, speak:text=>audioSync.enqueueLiveSpeech("timed_"+Date.now(),text)
+  });
+  let autoRequested = false;
+  function stopLive() {
+    timing?.state(false);
+    autoRequested = false;
+    if (whisperActive) void sendRuntimeMessage({type:"SV_END"});
+    whisperActive = false;
+  }
+  async function tryAuto() {
+    if (!autoRequested || whisperActive || sentences.length || !settings.enabled) return;
+    autoRequested = false;
+    window.SubVideoOverlay.setStatus("Đang kiểm tra Whisper và quyền thu âm…");
+    const reply = await sendRuntimeMessage({type:"SV_AUTO"});
+    if (!reply?.ok) window.SubVideoOverlay.setStatus(reply?.error || "Lỗi bật Whisper", {isError:true});
+  }
+  window.addEventListener("pagehide", stopLive);
+
 
   function sendRuntimeMessage(msg, timeoutMs = 60000) {
     return new Promise((resolve) => {
@@ -105,7 +125,7 @@
   });
 
   function makePageVideoId() {
-    const raw = `${window.location.hostname}${window.location.pathname}`;
+    const raw = `${window.location.hostname}${window.location.pathname}|${lastSource}`;
     let h = 0x811c9dc5;
     for (let i = 0; i < raw.length; i += 1) {
       h ^= raw.charCodeAt(i);
@@ -114,15 +134,50 @@
     return `web_${(h >>> 0).toString(16).padStart(8, "0")}`;
   }
 
-  function findMainVideo() {
-    const videos = Array.from(document.querySelectorAll("video"));
-    if (videos.length === 0) return null;
-    videos.sort((a, b) => {
-      const ra = a.getBoundingClientRect();
-      const rb = b.getBoundingClientRect();
-      return rb.width * rb.height - ra.width * ra.height;
-    });
-    return videos[0];
+  let lastSource = "", lastParent, listeners, generation = 0;
+  async function refreshVideo(force = false) {
+    const {video, protectedMedia} = window.svProbe();
+    const source = video?.currentSrc || video?.src || "";
+    const parent = video?.parentElement || video?.getRootNode()?.host || document.body;
+    if (protectedMedia) {
+      generation++;
+      runToken++;
+      listeners?.abort();
+      videoEl = null;
+      stopLive();
+      window.SubVideoOverlay.setStatus(tr("stDrmBlocked"), {isError:true});
+      return;
+    }
+    if (!force && video === videoEl && lastSource === source && lastParent === parent) return;
+    if (videoEl && (videoEl !== video || (lastSource && source !== lastSource))) {
+      stopLive();
+      for (const id of ["sv-overlay-root", "sv-floating-controls"]) {
+        lastParent?.querySelector?.("#" + id)?.remove();
+      }
+    }
+    listeners?.abort();
+    listeners = new AbortController();
+    generation++;
+    runToken++;
+    translations = new Map();
+    sentences = [];
+    inFlightKeys = new Set();
+    prefetchRunning = isNativeVi = false;
+    lastRenderedKey = "";
+    retryAfterTs = 0;
+    videoEl = video;
+    timing?.bind(videoEl);
+    lastParent = parent;
+    lastSource = source;
+    window.SubVideoOverlay.setSubtitle("", "");
+    if (!video) return;
+    video.addEventListener("encrypted", () => {
+      video.dataset.svEncrypted = "1";
+      stopLive();
+      window.SubVideoOverlay.setStatus(tr("stDrmBlocked"), {isError:true});
+    }, {signal:listeners.signal});
+    try { await initGeneric(generation); }
+    catch (err) { window.SubVideoOverlay.setStatus("Lỗi trình phát: " + err.message, {isError:true}); }
   }
 
   function isVietnameseLang(lang) {
@@ -154,7 +209,7 @@
       const chosenEl = viEl || trackEls.find((el) => (el.srclang || "").toLowerCase().startsWith("en")) || trackEls[0];
       if (chosenEl && chosenEl.src) {
         try {
-          const resp = await fetch(chosenEl.src, { credentials: "include" });
+          const resp = await fetch(chosenEl.src, { credentials: "include", signal:AbortSignal.timeout(6000) });
           if (resp.ok) {
             const text = await resp.text();
             const cues = window.SubVideoMerger.parseVttOrSrt(text);
@@ -216,7 +271,7 @@
       const mid = (lo + hi) >> 1;
       const s = sentences[mid];
       if (timeMs < s.startMs) hi = mid - 1;
-      else if (timeMs > s.endMs) lo = mid + 1;
+      else if (timeMs >= s.endMs) lo = mid + 1;
       else return mid;
     }
     return -1;
@@ -318,7 +373,7 @@
         if (token !== runToken || !settings.enabled) break;
         if (!resp.ok) {
           const isRateLimit = resp.status === 429 || String(resp.error || "").includes("429");
-          retryAfterTs = Date.now() + (isRateLimit ? 10000 : 5000);
+          retryAfterTs = Date.now() + (resp.retryAfterMs || (isRateLimit ? 10000 : 5000));
           window.SubVideoOverlay.setEnabledState(true, "error");
           window.SubVideoOverlay.setStatus(resp.error || "Lỗi dịch phụ đề.", { isError: true });
           break;
@@ -396,6 +451,7 @@
 
   function toggleSubtitles() {
     settings.enabled = !settings.enabled;
+    if (!settings.enabled) stopLive();
     if (!settings.enabled) {
       settings.dubbingEnabled = false;
       audioSync.setEnabled(false);
@@ -414,13 +470,14 @@
     void sendRuntimeMessage({ type: "SUBVIDEO_SAVE_SETTINGS", ...nextTuning });
   }
 
-  async function initGeneric() {
+  async function initGeneric(epoch) {
     const resp = await sendRuntimeMessage({ type: "SUBVIDEO_GET_SETTINGS" });
+    if (epoch !== generation) return;
     if (resp && resp.ok && resp.settings) {
       settings = { ...settings, ...resp.settings, enabled: true };
     }
 
-    videoEl = findMainVideo();
+    const listen = (type, cb) => videoEl.addEventListener(type, cb, {signal:listeners.signal});
     if (!videoEl) {
       return;
     }
@@ -436,10 +493,11 @@
     }
 
     pageVideoId = makePageVideoId();
-    const container = videoEl.parentElement || document.body;
+    const container = lastParent;
 
     window.SubVideoOverlay.ensureMounted({
       container,
+      video: videoEl,
       onToggleSub: toggleSubtitles,
       onToggleDub: toggleDubbing,
       onTuningChange: handleTuningChange,
@@ -464,7 +522,7 @@
       voice: settings.vieneuVoice,
     });
 
-    videoEl.addEventListener("timeupdate", () => {
+    listen("timeupdate", () => {
       if (!settings.enabled) return;
       renderCurrentSubtitle();
       if (settings.dubbingEnabled && sentences.length > 0 && !whisperActive) {
@@ -476,22 +534,35 @@
         void runPrefetchLoop(runToken);
       }
     });
-    videoEl.addEventListener("seeked", () => {
+    listen("seeked", () => {
       audioSync.handleSeek();
       lastRenderedKey = "";
       renderCurrentSubtitle();
       if (!isNativeVi && !whisperActive && sentences.length > 0) void runPrefetchLoop(runToken);
     });
-    videoEl.addEventListener("pause", () => audioSync.handlePause());
-    videoEl.addEventListener("play", () => audioSync.handlePlay());
-    videoEl.addEventListener("ratechange", () => audioSync.handleRateChange());
+    listen("pause", () => audioSync.handlePause());
+    listen("play", () => audioSync.handlePlay());
+    listen("ratechange", () => audioSync.handleRateChange());
 
+    if (whisperActive) {
+      window.SubVideoOverlay.setEnabledState(true, "ready");
+      window.SubVideoOverlay.setStatus(tr("stWhisperListening"), {autoHideMs:4000});
+      return;
+    }
     window.SubVideoOverlay.setEnabledState(true, "loading");
     window.SubVideoOverlay.setStatus(tr("stFindingSubs"));
 
-    const extracted = await extractCuesFromVideo(videoEl);
+    let extracted = await extractCuesFromVideo(videoEl);
+    if (epoch !== generation || whisperActive) return;
+    if (!extracted) {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      if (epoch !== generation || whisperActive) return;
+      extracted = await extractCuesFromVideo(videoEl);
+      if (epoch !== generation || whisperActive) return;
+    }
     if (!extracted || extracted.cues.length === 0) {
       window.SubVideoOverlay.setEnabledState(true, "ready");
+      if (autoRequested) return tryAuto();
       window.SubVideoOverlay.setStatus(tr("stNoSubsWhisper"), { autoHideMs: 6000 });
       return;
     }
@@ -509,6 +580,7 @@
     }
 
     const ready = await sendRuntimeMessage({ type: "SUBVIDEO_CHECK_READY" });
+    if (epoch !== generation || whisperActive) return;
     if (!ready.ok) {
       window.SubVideoOverlay.setEnabledState(true, "error");
       window.SubVideoOverlay.setStatus(ready.error || tr("apiConnectError"), { isError: true });
@@ -522,6 +594,7 @@
       targetLang: settings.targetLang || "vi",
       glossaryHash: gHash,
     });
+    if (epoch !== generation || whisperActive) return;
     if (cacheResp.ok && cacheResp.data && cacheResp.data.segments) {
       for (const s of sentences) {
         if (cacheResp.data.segments[s.key] && cacheResp.data.segments[s.key].vi) {
@@ -579,10 +652,25 @@
     }
   });
 
-  chrome.runtime.onMessage.addListener((msg) => {
+  chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!msg || typeof msg.type !== "string") return;
+    if (msg.type === "SV_CUES") {
+      reply({ok:!!timing?.receive(msg)});
+      return;
+    }
+    if (msg.type === "SV_ACTIVATE") {
+      autoRequested = !!msg.auto;
+      settings.enabled = true;
+      reply({ok:true});
+      void refreshVideo(true);
+      return;
+    }
+    if (msg.type === "SUBVIDEO_WHISPER_STATE" || (msg.type === "SUBVIDEO_LIVE_CAPTION" && (msg.error || msg.info || !(msg.vi || msg.source)))) reply({ok:true});
     if (msg.type === "SUBVIDEO_WHISPER_STATE") {
+      autoRequested = false;
       whisperActive = Boolean(msg.active);
+      timing?.bind(videoEl);
+      timing?.state(whisperActive,msg.mode);
       if (whisperActive) {
         window.SubVideoOverlay.setEnabledState(true, "ready");
         window.SubVideoOverlay.setStatus(tr("stWhisperListening"), { autoHideMs: 4000 });
@@ -601,10 +689,13 @@
         return;
       }
       if (msg.vi || msg.source) {
-        window.SubVideoOverlay.clearStatus();
+        if (timing && !timing.direct(msg)) { reply({ok:true, queued:true}); return; }
+        if (msg.streaming && !msg.vi) window.SubVideoOverlay.setStatus("Đang dịch…");
+        else window.SubVideoOverlay.clearStatus();
         const mainText = msg.vi || msg.source || "";
         const subText = msg.vi && (settings.bilingual || msg.streaming) ? msg.source || "" : "";
-        window.SubVideoOverlay.setSubtitle(mainText, subText);
+        const shown = window.SubVideoOverlay.setSubtitle(mainText, subText);
+        reply({ok:true, shown:!!shown});
         if (msg.vi && msg.final !== false && settings.dubbingEnabled && (settings.targetLang || "vi") === "vi") {
           audioSync.enqueueLiveSpeech(`live_${Date.now()}`, msg.vi);
         }
@@ -612,5 +703,8 @@
     }
   });
 
-  void initGeneric();
+  void refreshVideo();
+  setInterval(() => {
+    if (chrome.runtime?.id && (!document.hidden || whisperActive) && settings.enabled) void refreshVideo();
+  }, 1500);
 })();
