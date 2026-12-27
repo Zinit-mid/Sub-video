@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "SubVideo",
-  "version": "0.4.9",
+  "version": "0.5.0",
   "default_locale": "vi",
   "description": "__MSG_extDescription__",
   "content_security_policy": {

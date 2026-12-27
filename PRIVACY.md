@@ -1,6 +1,6 @@
 # SubVideo · Chính sách quyền riêng tư / Privacy policy
 
-13/12/2026 · v0.4.9
+27/12/2026 · v0.5.0
 
 ## Tiếng Việt
 
