@@ -250,6 +250,12 @@ def main() -> None:
     headless = sys.stdout is None or sys.stderr is None
 
     if headless:
+        try:
+            if log_path.exists() and log_path.stat().st_size > 5 * 1024 * 1024:
+                backup = log_path.with_suffix(".log.1")
+                os.replace(log_path, backup)
+        except OSError:
+            pass
         log_file = open(log_path, "a", encoding="utf-8", buffering=1)
         sys.stdout = log_file
         sys.stderr = log_file
@@ -267,13 +273,18 @@ def main() -> None:
     _ensure_env_file()
     cfg = load_settings()
 
+    token_display = (
+        f"{cfg.auth_token[:4]}••••{cfg.auth_token[-4:]}"
+        if headless and len(cfg.auth_token) >= 8
+        else cfg.auth_token
+    )
     print("============================================================")
     print("  SubVideo Local Server — VieNeu-TTS & Whisper (127.0.0.1)")
     print("============================================================")
     print(f"- Địa chỉ      : http://{cfg.host}:{cfg.port}")
-    print(f"- Token bảo mật: {cfg.auth_token}")
+    print(f"- Token bảo mật: {token_display}")
     print(
-        f"- Khóa Ext ID  : {cfg.allowed_extension_id or 'Chưa khóa (có thể điền ALLOWED_EXTENSION_ID trong server/.env)'}"
+        f"- Khóa Ext ID  : {cfg.allowed_extension_id or load_paired_extension_id() or 'Chưa khóa (có thể điền ALLOWED_EXTENSION_ID trong server/.env)'}"
     )
     print(f"- VieNeu-TTS   : mode={cfg.vieneu_mode}, giọng mặc định={cfg.vieneu_voice}")
     print(f"- Whisper      : model={cfg.whisper_model} (tùy chọn, nạp khi dùng)")

@@ -74,18 +74,51 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
-    threading.Thread(target=server.serve_forever,daemon=True).start()
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
-        chrome=Path(os.environ["ProgramFiles"])/"Google/Chrome/Application/chrome.exe"
-        proc=subprocess.Popen([str(chrome),"--headless","--disable-gpu","--no-first-run","--mute-audio",
-          "--autoplay-policy=no-user-gesture-required","--user-data-dir="+profile,
-          f"http://127.0.0.1:{server.server_port}/"],stderr=subprocess.DEVNULL)
-        try:
-            if not finished.wait(25): raise RuntimeError("Chrome fixture did not finish")
-            print(results[0])
-            if not results[0].startswith("PASS"): raise RuntimeError(results[0])
-        finally:
-            proc.terminate()
-            proc.wait(timeout=10)
-            server.shutdown()
+def find_chrome() -> Path:
+    import shutil
+    candidates = []
+    pf = os.environ.get("ProgramFiles")
+    if pf:
+        candidates.append(Path(pf) / "Google/Chrome/Application/chrome.exe")
+    for bin_name in ("google-chrome", "chromium", "chromium-browser", "chrome"):
+        found = shutil.which(bin_name)
+        if found:
+            candidates.append(Path(found))
+    for path in candidates:
+        if path.exists():
+            return path
+    raise FileNotFoundError("Chrome/Chromium binary not found on this system.")
+
+
+def main() -> None:
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as profile:
+            chrome = find_chrome()
+            proc = subprocess.Popen(
+                [
+                    str(chrome),
+                    "--headless",
+                    "--disable-gpu",
+                    "--no-first-run",
+                    "--mute-audio",
+                    "--autoplay-policy=no-user-gesture-required",
+                    "--user-data-dir=" + profile,
+                    f"http://127.0.0.1:{server.server_port}/",
+                ],
+                stderr=subprocess.DEVNULL,
+            )
+            try:
+                if not finished.wait(25):
+                    raise RuntimeError("Chrome fixture did not finish")
+                print(results[0])
+                if not results[0].startswith("PASS"):
+                    raise RuntimeError(results[0])
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+                server.shutdown()
+
+
+if __name__ == "__main__":
+    main()

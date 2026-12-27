@@ -230,17 +230,42 @@ window.SubVideoAudioSync = (() => {
         audioMap.set(sentence.key, {
           url,
           durationMs: Number(resp.durationMs) || 0,
+          endMs: Number(sentence.endMs) || 0,
         });
       } finally {
         inFlight.delete(sentence.key);
       }
     }
 
+    function pruneAudioMap(nowMs) {
+      if (audioMap.size <= 16) return;
+      const cutoff = nowMs - 30000;
+      for (const [k, item] of audioMap.entries()) {
+        if (k === activeKey) continue;
+        if (item.endMs > 0 && item.endMs < cutoff) {
+          try { URL.revokeObjectURL(item.url); } catch (_e) {}
+          audioMap.delete(k);
+        }
+      }
+      while (audioMap.size > 60) {
+        let evicted = false;
+        for (const [k, item] of audioMap.entries()) {
+          if (k === activeKey) continue;
+          try { URL.revokeObjectURL(item.url); } catch (_e) {}
+          audioMap.delete(k);
+          evicted = true;
+          break;
+        }
+        if (!evicted) break;
+      }
+    }
+
     function prefetchWindow(sentences, translationsMap) {
       if (!enabled || !videoEl || !videoId || !sentences.length) return;
+      const nowMs = Math.round(videoEl.currentTime * 1000) - options.offsetMs;
+      pruneAudioMap(nowMs);
       if (inFlight.size >= MAX_CONCURRENT_TTS) return;
 
-      const nowMs = Math.round(videoEl.currentTime * 1000) - options.offsetMs;
       const winStart = Math.max(0, nowMs - PREFETCH_BEHIND_MS);
       const winEnd = nowMs + PREFETCH_AHEAD_MS;
       const token = runId;

@@ -212,12 +212,12 @@ function focusProCard(message) {
 function applyUiLanguage(lang) {
   currentUiLang = window.SubVideoI18n ? window.SubVideoI18n.normalizeLang(lang) : "vi";
   document.documentElement.lang = currentUiLang;
-  const vi = currentUiLang === "vi";
-  document.getElementById("audioDisclosure").textContent = vi
-    ? "Khi bật nghe và đã lưu khóa Groq, âm thanh cả tab và phần đọc trước của video được gửi tới Groq. Nếu không có khóa Groq, Whisper chạy trên máy. Văn bản được gửi tới API dịch đã chọn hoặc dự phòng."
-    : "When listening is enabled with a saved Groq key, tab audio and eligible video audio read ahead are sent to Groq. Without that key, Whisper runs locally. Text goes to your selected or backup translation provider.";
-  document.getElementById("autoListenLabel").textContent = vi ? "Tự nghe nếu thiếu phụ đề khi bấm Dịch trang web này" : "Listen if captions are missing when I translate this page";
-  document.getElementById("privacyLink").textContent = vi ? "Quyền riêng tư" : "Privacy policy";
+  const audioDiscEl = document.getElementById("audioDisclosure");
+  if (audioDiscEl) audioDiscEl.textContent = tr("audioDisclosure");
+  const autoListenEl = document.getElementById("autoListenLabel");
+  if (autoListenEl) autoListenEl.textContent = tr("autoListenLabel");
+  const privacyEl = document.getElementById("privacyLink");
+  if (privacyEl) privacyEl.textContent = tr("privacyLink");
   uiLangSelect.value = currentUiLang;
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
@@ -502,9 +502,7 @@ async function watchSetup() {
   if (!voiceSetupUntil || Date.now() >= voiceSetupUntil || checkingVoice) return;
   checkingVoice = true;
   const progress = document.getElementById("voiceProgress");
-  progress.textContent = currentUiLang === "vi"
-    ? "Mở tệp vừa tải trong danh sách tải xuống (Ctrl+J). Đang chờ kết nối…"
-    : "Open the downloaded file (Ctrl+J). Waiting for connection…";
+  progress.textContent = tr("voiceSetupWaiting");
   try {
     const res = await sendMsg({type:"SUBVIDEO_LOCAL_HEALTH"});
     if (res.ok && res.data?.vieneu?.installed) {
@@ -625,6 +623,13 @@ quickTokenBtn.addEventListener("click", async () => {
 
 checkLocalBtn.addEventListener("click", () => void refreshLocalHealth());
 
+const autoListenToggle = document.getElementById("autoListen");
+if (autoListenToggle) {
+  autoListenToggle.addEventListener("change", async () => {
+    await sendMsg({ type: "SUBVIDEO_SAVE_SETTINGS", autoListen: autoListenToggle.checked });
+  });
+}
+
 activateSiteBtn.addEventListener("click", async () => {
   if (!isPro) {
     showBox(pageActionMsg, tr("stProRequired"), true);
@@ -632,12 +637,12 @@ activateSiteBtn.addEventListener("click", async () => {
     return;
   }
   showBox(pageActionMsg, tr("msgActivatingSite"));
-  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC", auto: document.getElementById("autoListen").checked });
+  const res = await sendMsg({ type: "SUBVIDEO_INJECT_GENERIC", auto: Boolean(autoListenToggle && autoListenToggle.checked) });
   if (!res.ok) {
     showBox(pageActionMsg, res.error || tr("msgActivateFailed"), true);
     if (res.requiresPro) focusProCard(res.error || tr("stProRequired"));
   } else if (res.isYouTube) {
-    showBox(pageActionMsg, res.auto ? "Đang kiểm tra phụ đề YouTube…" : tr("msgYouTubeReady"));
+    showBox(pageActionMsg, res.auto ? tr("msgCheckingYouTube") : tr("msgYouTubeReady"));
   } else {
     showBox(pageActionMsg, tr("msgInjectedSite"));
   }
@@ -754,10 +759,31 @@ prefetchModeSelect.addEventListener("change", () => {
   }
 });
 
+async function requestCustomHostPermissions(profileList) {
+  if (!chrome.permissions || typeof chrome.permissions.request !== "function") return;
+  const origins = new Set();
+  for (const p of profileList || []) {
+    if (p.provider !== "custom" || !p.customBaseUrl) continue;
+    try {
+      const u = new URL(p.customBaseUrl);
+      if (u.protocol === "https:" || u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+        origins.add(`${u.origin}/*`);
+      }
+    } catch (_e) {}
+  }
+  if (origins.size === 0) return;
+  try {
+    await chrome.permissions.request({ origins: Array.from(origins) });
+  } catch (_e) {}
+}
+
 advancedForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   saveAdvBtn.disabled = true;
   advSaveMsg.textContent = "";
+
+  const profilesToSave = isPro ? profiles : profiles.slice(0, 1);
+  await requestCustomHostPermissions(profilesToSave);
 
   const glossary = glossaryInput.value
     .split(/[\n,]/)
@@ -766,7 +792,7 @@ advancedForm.addEventListener("submit", async (e) => {
 
   const saved = await sendMsg({
     type: "SUBVIDEO_SAVE_SETTINGS",
-    apiProfiles: isPro ? profiles : profiles.slice(0, 1),
+    apiProfiles: profilesToSave,
     translationStyle: translationStyleSelect.value,
     prefetchMode: isPro ? prefetchModeSelect.value : "1m",
     glossary,
@@ -840,6 +866,7 @@ async function loadInitial() {
   targetLangSelect.value = s.targetLang || "vi";
   lastValidTargetLang = freeTargetLangs.has(targetLangSelect.value) ? targetLangSelect.value : "vi";
   bilingualToggle.checked = Boolean(s.bilingual);
+  if (autoListenToggle) autoListenToggle.checked = Boolean(s.autoListen);
 
   profiles = Array.isArray(s.apiProfiles) && s.apiProfiles.length > 0
     ? s.apiProfiles.map((p) => ({ ...p }))
@@ -875,22 +902,22 @@ async function showAudioStats() {
     updateWhisperButton();
   }
   if (!stats) { box.textContent = ""; return; }
-  const level = stats.db == null ? "Chưa có mẫu âm thanh" :
-    stats.db < -68 ? "Tab đang im lặng" : "Âm thanh " + stats.db + " dBFS";
+  const level = stats.db == null ? tr("statsNoSample") :
+    stats.db < -68 ? tr("statsTabSilent") : tr("statsAudioDb", { db: stats.db });
   const messages = [];
   for (const [key,label] of [["asr","Whisper"],["chat","Groq Chat"]]) {
     const seconds = Math.ceil(((stats.limits?.[key] || 0)-Date.now())/1000);
-    if (seconds>0) messages.push(label+" đang chờ "+seconds+" giây");
+    if (seconds>0) messages.push(tr("statsWaiting", { label, sec: seconds }));
     const left = stats.quota?.[key];
-    if (left != null) messages.push(label+" còn "+left+" lượt/ngày");
+    if (left != null) messages.push(tr("statsQuotaLeft", { label, left }));
   }
   box.textContent = [
     ...messages,
-    active && Number.isFinite(stats.lag) ? "Độ trễ câu theo mốc video: "+stats.lag+" ms" : "",
-    stats.skipped ? "Bỏ qua "+stats.skipped+" đoạn để theo kịp video" : "",
-    active ? level : "Chưa thu âm",
-    stats.chunks + " đoạn • " + stats.translated + " câu dịch • " + (stats.shown || 0) + " đã hiện",
-    active ? stats.status : "", stats.error ? "Lỗi gần nhất — " + stats.error : ""
+    active && Number.isFinite(stats.lag) ? tr("statsLag", { lag: stats.lag }) : "",
+    stats.skipped ? tr("statsSkipped", { count: stats.skipped }) : "",
+    active ? level : tr("statsNotCapturing"),
+    tr("statsSummary", { chunks: stats.chunks, translated: stats.translated, shown: stats.shown || 0 }),
+    active ? stats.status : "", stats.error ? tr("statsLastError", { err: stats.error }) : ""
   ].filter(Boolean).join(" | ");
 }
 void loadInitial().then(() => { void showAudioStats(); void watchSetup(); });

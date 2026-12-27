@@ -31,8 +31,8 @@
     isPro: false,
   };
 
-  function tr(key) {
-    return window.SubVideoI18n ? window.SubVideoI18n.t(settings.uiLang || "vi", key) : key;
+  function tr(key, vars = null) {
+    return window.SubVideoI18n ? window.SubVideoI18n.t(settings.uiLang || "vi", key, vars) : key;
   }
 
   let videoEl = null;
@@ -67,9 +67,9 @@
   async function tryAuto() {
     if (!autoRequested || whisperActive || sentences.length || !settings.enabled) return;
     autoRequested = false;
-    window.SubVideoOverlay.setStatus("Đang kiểm tra Whisper và quyền thu âm…");
+    window.SubVideoOverlay.setStatus(tr("stAutoChecking"));
     const reply = await sendRuntimeMessage({type:"SV_AUTO"});
-    if (!reply?.ok) window.SubVideoOverlay.setStatus(reply?.error || "Lỗi bật Whisper", {isError:true});
+    if (!reply?.ok) window.SubVideoOverlay.setStatus(reply?.error || tr("msgWhisperFailed"), {isError:true});
   }
   window.addEventListener("pagehide", stopLive);
   document.addEventListener("encrypted", stopLive, true);
@@ -135,19 +135,8 @@
     }
   }
 
-  async function computeGlossaryHash(glossary) {
-    const normalized = Array.from(
-      new Set((glossary || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))
-    ).sort();
-    const data = new TextEncoder().encode(normalized.join("|"));
-    const digest = await crypto.subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 12);
-  }
-
   function matchesLang(langCode, target) {
+    if (window.SubVideoShared) return window.SubVideoShared.matchesLang(langCode, target);
     const code = String(langCode || "").toLowerCase();
     const tgt = String(target || "vi").toLowerCase();
     return code === tgt || code.startsWith(`${tgt}-`);
@@ -382,7 +371,7 @@
 
     const token = runToken;
     window.SubVideoOverlay.setEnabledState(true, "loading");
-    window.SubVideoOverlay.setStatus("Đang lấy danh sách phụ đề YouTube...");
+    window.SubVideoOverlay.setStatus(tr("stFetchingTracks"));
 
     postToMain("SUBVIDEO_QUERY_PLAYER");
 
@@ -411,10 +400,7 @@
         return;
       }
       window.SubVideoOverlay.setEnabledState(true, "error");
-      window.SubVideoOverlay.setStatus(
-        "Video này không có phụ đề — bạn có thể mở popup tiện ích để bật Whisper nghe trực tiếp.",
-        { isError: true }
-      );
+      window.SubVideoOverlay.setStatus(tr("stNoTracksWhisper"), { isError: true });
       return;
     }
 
@@ -433,8 +419,8 @@
 
     window.SubVideoOverlay.setStatus(
       isNativeVi
-        ? "Đang nạp phụ đề có sẵn (không cần dịch)..."
-        : `Đang nạp phụ đề gốc (${selectedTrack.languageCode})...`
+        ? tr("stLoadingNative")
+        : tr("stLoadingTrack", { lang: selectedTrack.languageCode })
     );
 
     postToMain("SUBVIDEO_FETCH_TRACK", {
@@ -447,10 +433,7 @@
     if (trackFallbackTimer) clearTimeout(trackFallbackTimer);
     trackFallbackTimer = setTimeout(() => {
       if (token !== runToken || !settings.enabled || sentences.length > 0) return;
-      window.SubVideoOverlay.setStatus(
-        "YouTube đang chặn tải phụ đề tự động — hãy bấm bật nút CC trên trình phát 1 lần.",
-        { isError: false }
-      );
+      window.SubVideoOverlay.setStatus(tr("stCcFallback"), { isError: false });
     }, 3500);
   }
 
@@ -517,7 +500,7 @@
         })),
       });
       window.SubVideoOverlay.setEnabledState(true, "ready");
-      window.SubVideoOverlay.setStatus("Đang dùng phụ đề có sẵn của video (không dịch lại).", {
+      window.SubVideoOverlay.setStatus(tr("stNativeUsed"), {
         autoHideMs: 3000,
       });
       renderCurrentSubtitle();
@@ -538,12 +521,10 @@
       return;
     }
 
-    const gHash = await computeGlossaryHash(settings.glossary);
     const cacheResp = await sendRuntimeMessage({
       type: "SUBVIDEO_GET_CACHE",
       videoId: currentVideoId,
       targetLang: tgt,
-      glossaryHash: gHash,
     });
     if (token !== runToken || !settings.enabled) return;
 
@@ -566,18 +547,15 @@
   }
 
   function findSentenceIndexAt(timeMs) {
+    if (window.SubVideoShared) return window.SubVideoShared.findSentenceIndexAt(sentences, timeMs);
     let lo = 0;
     let hi = sentences.length - 1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
       const s = sentences[mid];
-      if (timeMs < s.startMs) {
-        hi = mid - 1;
-      } else if (timeMs >= s.endMs) {
-        lo = mid + 1;
-      } else {
-        return mid;
-      }
+      if (timeMs < s.startMs) hi = mid - 1;
+      else if (timeMs >= s.endMs) lo = mid + 1;
+      else return mid;
     }
     return -1;
   }
@@ -612,91 +590,33 @@
       window.SubVideoOverlay.setSubtitle(displayText, origText);
     }
     if (!vi && prefetchRunning && !isNativeVi) {
-      window.SubVideoOverlay.setStatus("Đang dịch phụ đề...");
+      window.SubVideoOverlay.setStatus(tr("stTranslating"));
     }
   }
 
   function getPrefetchProfile() {
-    if (settings.prefetchMode === "full") {
-      return { aheadMs: 60000, batchSize: 20, fullScan: true, paceMs: 1100 };
-    }
-    if (settings.prefetchMode === "5m") {
-      return { aheadMs: 300000, batchSize: 18, fullScan: false, paceMs: 700 };
-    }
-    return { aheadMs: 60000, batchSize: 15, fullScan: false, paceMs: 300 };
+    return window.SubVideoShared.getPrefetchProfile(settings.prefetchMode);
   }
 
   function getNextBatchToTranslate() {
     if (!videoEl || sentences.length === 0) return { items: [], isBackground: false };
-    const profile = getPrefetchProfile();
     const nowMs = Math.round(videoEl.currentTime * 1000);
-    const windowStart = Math.max(0, nowMs - PREFETCH_BEHIND_MS);
-    const windowEnd = nowMs + profile.aheadMs;
-
-    // 1. Luôn ưu tiên dịch các câu trong cửa sổ gần chỗ đang xem trước
-    const urgent = [];
-    for (let i = 0; i < sentences.length; i += 1) {
-      const s = sentences[i];
-      if (s.endMs < windowStart) continue;
-      if (s.startMs > windowEnd) break;
-      if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
-        urgent.push({ index: i, sentence: s });
-        if (urgent.length >= profile.batchSize) break;
-      }
-    }
-    if (urgent.length > 0) {
-      const isImmediate = urgent.some((b) => b.sentence.startMs <= nowMs + 10000);
-      return { items: urgent, isBackground: !isImmediate };
-    }
-
-    // 2. Nếu bật chế độ "Cả video (chạy nền)", dịch cuốn chiếu từ vị trí hiện tại tới hết phim, rồi quay lại phần đầu
-    if (profile.fullScan) {
-      const forward = [];
-      for (let i = 0; i < sentences.length; i += 1) {
-        const s = sentences[i];
-        if (s.startMs <= windowEnd) continue;
-        if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
-          forward.push({ index: i, sentence: s });
-          if (forward.length >= profile.batchSize) break;
-        }
-      }
-      if (forward.length > 0) {
-        return { items: forward, isBackground: true };
-      }
-
-      const earlier = [];
-      for (let i = 0; i < sentences.length; i += 1) {
-        const s = sentences[i];
-        if (s.endMs >= windowStart) break;
-        if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
-          earlier.push({ index: i, sentence: s });
-          if (earlier.length >= profile.batchSize) break;
-        }
-      }
-      if (earlier.length > 0) {
-        return { items: earlier, isBackground: true };
-      }
-    }
-
-    return { items: [], isBackground: false };
+    return window.SubVideoShared.pickNextBatch(
+      sentences,
+      translations,
+      inFlightKeys,
+      nowMs,
+      settings.prefetchMode,
+      PREFETCH_BEHIND_MS
+    );
   }
 
   function getContextBeforeIndex(firstIndex) {
-    const ctx = [];
-    for (let i = Math.max(0, firstIndex - 8); i < firstIndex; i += 1) {
-      const s = sentences[i];
-      const vi = translations.get(s.key);
-      ctx.push(vi ? { orig: s.text, trans: vi } : { orig: s.text });
-    }
-    return ctx;
+    return window.SubVideoShared.buildContext(sentences, translations, firstIndex, firstIndex).context;
   }
 
   function getContextAfterIndex(lastIndex) {
-    const upcoming = [];
-    for (let i = lastIndex + 1; i < Math.min(sentences.length, lastIndex + 5); i += 1) {
-      upcoming.push(sentences[i].text);
-    }
-    return upcoming;
+    return window.SubVideoShared.buildContext(sentences, translations, lastIndex, lastIndex).upcoming;
   }
 
   function sleepMs(ms) {
@@ -726,10 +646,10 @@
           (b) => b.sentence.startMs <= nowMs + 4000 && b.sentence.endMs >= nowMs
         );
         if (needNow) {
-          window.SubVideoOverlay.setStatus("Đang dịch phụ đề...");
+          window.SubVideoOverlay.setStatus(tr("stTranslating"));
         } else if (profile.fullScan && picked.isBackground) {
           const pct = Math.min(99, Math.round((translations.size / Math.max(1, sentences.length)) * 100));
-          window.SubVideoOverlay.setStatus(`Đang dịch nền cả video (${pct}%)...`);
+          window.SubVideoOverlay.setStatus(tr("stTranslatingBg", { pct }));
         }
 
         const context = getContextBeforeIndex(batch[0].index);
@@ -776,7 +696,7 @@
             window.SubVideoOverlay.setStatus(
               isRateOrOverload && !resp.retryAfterMs
                 ? `${resp.error} (đang tự thử lại sau ít giây...)`
-                : resp.error || "Lỗi khi dịch phụ đề.",
+                : resp.error || tr("apiConnectError"),
               { isError: true }
             );
           } else {
@@ -796,7 +716,7 @@
 
         window.SubVideoOverlay.setEnabledState(true, "ready");
         if (profile.fullScan && translations.size >= sentences.length) {
-          window.SubVideoOverlay.setStatus("Đã dịch xong toàn bộ video!", { autoHideMs: 3000 });
+          window.SubVideoOverlay.setStatus(tr("stDoneFullVideo"), { autoHideMs: 3000 });
         } else {
           window.SubVideoOverlay.clearStatus();
         }
@@ -1121,11 +1041,16 @@
     window.addEventListener("yt-page-data-updated", handleNavigation);
 
     setInterval(() => {
-      mountOverlay();
-      bindVideoElement();
+      if (document.hidden && !whisperActive) return;
       const vid = getVideoIdFromUrl();
-      if (vid && vid !== currentVideoId) {
+      if (!vid) return;
+      if (vid !== currentVideoId) {
         handleNavigation();
+        return;
+      }
+      if (!videoEl || !videoEl.isConnected) {
+        mountOverlay();
+        bindVideoElement();
       }
     }, 1500);
 

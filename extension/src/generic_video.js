@@ -5,41 +5,22 @@
   if (window.__SUBVIDEO_GENERIC_LOADED__) return;
   window.__SUBVIDEO_GENERIC_LOADED__ = true;
 
-  const DRM_BLOCKED_HOSTS = [
-    "netflix.com",
-    "disneyplus.com",
-    "hbomax.com",
-    "max.com",
-    "primevideo.com",
-    "tv.apple.com",
-    "hulu.com",
-    "peacocktv.com",
-    "paramountplus.com",
-    "crunchyroll.com",
-    "fptplay.vn",
-    "vieon.vn",
-    "tv360.vn",
-    "kplus.vn",
-    "galaxyplay.vn",
-    "spotify.com",
-  ];
-
   function isBlockedHost() {
-    const h = window.location.hostname.toLowerCase();
-    return DRM_BLOCKED_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
+    if (window.SubVideoShared) return window.SubVideoShared.isBlockedHost(window.location.hostname);
+    return false;
   }
 
   if (isBlockedHost()) {
     return;
   }
 
-  const PREFETCH_AHEAD_MS = 55000;
   const PREFETCH_BEHIND_MS = 2000;
-  const BATCH_SIZE = 12;
 
   let settings = {
     uiLang: "vi",
     targetLang: "vi",
+    translationStyle: "auto",
+    prefetchMode: "1m",
     bilingual: false,
     glossary: [],
     enabled: true,
@@ -66,6 +47,7 @@
   let runToken = 0;
   let prefetchRunning = false;
   let retryAfterTs = 0;
+  let consecutiveErrors = 0;
   let lastPrefetchCheck = 0;
   let lastRenderedKey = "";
   let whisperActive = false;
@@ -180,24 +162,16 @@
     catch (err) { window.SubVideoOverlay.setStatus("Lỗi trình phát: " + err.message, {isError:true}); }
   }
 
-  function isVietnameseLang(lang) {
-    const code = String(lang || "").toLowerCase();
-    return code === "vi" || code.startsWith("vi-") || code.includes("viet");
-  }
-
-  async function computeGlossaryHash(glossary) {
-    const normalized = Array.from(
-      new Set((glossary || []).map((t) => String(t).trim().toLowerCase()).filter(Boolean))
-    ).sort();
-    const data = new TextEncoder().encode(normalized.join("|"));
-    const digest = await crypto.subtle.digest("SHA-256", data);
-    return Array.from(new Uint8Array(digest))
-      .map((b) => b.toString(16).padStart(2, "0"))
-      .join("")
-      .slice(0, 12);
+  function matchesLang(langCode, target) {
+    if (window.SubVideoShared) return window.SubVideoShared.matchesLang(langCode, target);
+    const code = String(langCode || "").toLowerCase().trim();
+    const tgt = String(target || "vi").toLowerCase().trim();
+    return Boolean(code && tgt && (code === tgt || code.startsWith(`${tgt}-`)));
   }
 
   async function extractCuesFromVideo(v) {
+    const tgt = settings.targetLang || "vi";
+
     // 1. Thử đọc <track kind="subtitles|captions" src="...">
     const trackEls = Array.from(v.querySelectorAll("track")).filter((el) => {
       const k = (el.kind || "subtitles").toLowerCase();
@@ -205,8 +179,8 @@
     });
 
     if (trackEls.length > 0) {
-      const viEl = trackEls.find((el) => isVietnameseLang(el.srclang || el.label));
-      const chosenEl = viEl || trackEls.find((el) => (el.srclang || "").toLowerCase().startsWith("en")) || trackEls[0];
+      const targetEl = trackEls.find((el) => matchesLang(el.srclang || el.label, tgt));
+      const chosenEl = targetEl || trackEls.find((el) => (el.srclang || "").toLowerCase().startsWith("en")) || trackEls[0];
       if (chosenEl && chosenEl.src) {
         try {
           const resp = await fetch(chosenEl.src, { credentials: "include", signal:AbortSignal.timeout(6000) });
@@ -217,7 +191,7 @@
               return {
                 cues,
                 lang: chosenEl.srclang || "en",
-                nativeVi: isVietnameseLang(chosenEl.srclang || chosenEl.label),
+                nativeVi: matchesLang(chosenEl.srclang || chosenEl.label, tgt),
               };
             }
           }
@@ -230,8 +204,8 @@
       (t) => t.kind === "subtitles" || t.kind === "captions"
     );
     if (tracks.length > 0) {
-      const viTrack = tracks.find((t) => isVietnameseLang(t.language || t.label));
-      const chosen = viTrack || tracks.find((t) => (t.language || "").toLowerCase().startsWith("en")) || tracks[0];
+      const targetTrack = tracks.find((t) => matchesLang(t.language || t.label, tgt));
+      const chosen = targetTrack || tracks.find((t) => (t.language || "").toLowerCase().startsWith("en")) || tracks[0];
 
       if (chosen.mode === "disabled") {
         chosen.mode = "hidden";
@@ -256,7 +230,7 @@
         return {
           cues,
           lang: chosen.language || "en",
-          nativeVi: isVietnameseLang(chosen.language || chosen.label),
+          nativeVi: matchesLang(chosen.language || chosen.label, tgt),
         };
       }
     }
@@ -265,16 +239,7 @@
   }
 
   function findSentenceIndexAt(timeMs) {
-    let lo = 0;
-    let hi = sentences.length - 1;
-    while (lo <= hi) {
-      const mid = (lo + hi) >> 1;
-      const s = sentences[mid];
-      if (timeMs < s.startMs) hi = mid - 1;
-      else if (timeMs >= s.endMs) lo = mid + 1;
-      else return mid;
-    }
-    return -1;
+    return window.SubVideoShared.findSentenceIndexAt(sentences, timeMs);
   }
 
   function renderCurrentSubtitle() {
@@ -306,22 +271,21 @@
     }
   }
 
+  function getPrefetchProfile() {
+    return window.SubVideoShared.getPrefetchProfile(settings.prefetchMode);
+  }
+
   function getNextBatch() {
-    if (!videoEl || sentences.length === 0) return [];
+    if (!videoEl || sentences.length === 0) return { items: [], isBackground: false };
     const nowMs = Math.round(videoEl.currentTime * 1000);
-    const winStart = Math.max(0, nowMs - PREFETCH_BEHIND_MS);
-    const winEnd = nowMs + PREFETCH_AHEAD_MS;
-    const batch = [];
-    for (let i = 0; i < sentences.length; i += 1) {
-      const s = sentences[i];
-      if (s.endMs < winStart) continue;
-      if (s.startMs > winEnd) break;
-      if (!translations.has(s.key) && !inFlightKeys.has(s.key)) {
-        batch.push({ index: i, sentence: s });
-        if (batch.length >= BATCH_SIZE) break;
-      }
-    }
-    return batch;
+    return window.SubVideoShared.pickNextBatch(
+      sentences,
+      translations,
+      inFlightKeys,
+      nowMs,
+      settings.prefetchMode,
+      PREFETCH_BEHIND_MS
+    );
   }
 
   async function runPrefetchLoop(token) {
@@ -330,23 +294,24 @@
     prefetchRunning = true;
     try {
       while (token === runToken && settings.enabled && !isNativeVi && !whisperActive) {
-        const batch = getNextBatch();
+        const profile = getPrefetchProfile();
+        const picked = getNextBatch();
+        const batch = picked.items;
         if (batch.length === 0) {
           window.SubVideoOverlay.clearStatus();
           break;
         }
         batch.forEach((b) => inFlightKeys.add(b.sentence.key));
-        const ctx = [];
-        for (let i = Math.max(0, batch[0].index - 8); i < batch[0].index; i += 1) {
-          const s = sentences[i];
-          const vi = translations.get(s.key);
-          ctx.push(vi ? { orig: s.text, trans: vi } : { orig: s.text });
-        }
-        const upcoming = [];
-        const lastIdx = batch[batch.length - 1].index;
-        for (let i = lastIdx + 1; i < Math.min(sentences.length, lastIdx + 5); i += 1) {
-          upcoming.push(sentences[i].text);
-        }
+        const nowMs = videoEl ? Math.round(videoEl.currentTime * 1000) : 0;
+        const needNow = batch.some(
+          (b) => b.sentence.startMs <= nowMs + 4000 && b.sentence.endMs >= nowMs
+        );
+        const { context: ctx, upcoming } = window.SubVideoShared.buildContext(
+          sentences,
+          translations,
+          batch[0].index,
+          batch[batch.length - 1].index
+        );
 
         const resp = await sendRuntimeMessage({
           type: "SUBVIDEO_TRANSLATE",
@@ -372,12 +337,24 @@
         batch.forEach((b) => inFlightKeys.delete(b.sentence.key));
         if (token !== runToken || !settings.enabled) break;
         if (!resp.ok) {
-          const isRateLimit = resp.status === 429 || String(resp.error || "").includes("429");
-          retryAfterTs = Date.now() + (resp.retryAfterMs || (isRateLimit ? 10000 : 5000));
-          window.SubVideoOverlay.setEnabledState(true, "error");
-          window.SubVideoOverlay.setStatus(resp.error || "Lỗi dịch phụ đề.", { isError: true });
+          consecutiveErrors += 1;
+          const isRateOrOverload =
+            resp.status === 429 ||
+            resp.status === 503 ||
+            resp.status === 529 ||
+            String(resp.error || "").includes("429") ||
+            String(resp.error || "").includes("503");
+          retryAfterTs = Date.now() + (resp.retryAfterMs || (isRateOrOverload ? 12000 : 6000));
+          const showLoudError = needNow || !isRateOrOverload || consecutiveErrors >= 3;
+          if (showLoudError) {
+            window.SubVideoOverlay.setEnabledState(true, "error");
+            window.SubVideoOverlay.setStatus(resp.error || tr("apiConnectError"), { isError: true });
+          } else {
+            window.SubVideoOverlay.clearStatus();
+          }
           break;
         }
+        consecutiveErrors = 0;
         retryAfterTs = 0;
         for (const item of (resp.data && resp.data.items) || []) {
           if (item && item.key && item.vi) translations.set(item.key, item.vi);
@@ -388,6 +365,9 @@
         if (settings.dubbingEnabled && (settings.targetLang || "vi") === "vi") {
           audioSync.prefetchWindow(sentences, translations);
           audioSync.tick(sentences, translations);
+        }
+        if (picked.isBackground && profile.paceMs > 0) {
+          await new Promise((r) => setTimeout(r, profile.paceMs));
         }
       }
     } finally {
@@ -422,6 +402,7 @@
         return;
       }
       settings.dubbingEnabled = true;
+      void sendRuntimeMessage({ type: "SUBVIDEO_SAVE_SETTINGS", dubbingEnabled: true });
       audioSync.resetForVideo(pageVideoId);
       audioSync.setEnabled(true);
       window.SubVideoOverlay.setDubState(true, "ready");
@@ -431,6 +412,7 @@
       }
     } else {
       settings.dubbingEnabled = false;
+      void sendRuntimeMessage({ type: "SUBVIDEO_SAVE_SETTINGS", dubbingEnabled: false });
       audioSync.setEnabled(false);
       window.SubVideoOverlay.setDubState(false, "idle");
     }
@@ -587,12 +569,10 @@
       return;
     }
 
-    const gHash = await computeGlossaryHash(settings.glossary);
     const cacheResp = await sendRuntimeMessage({
       type: "SUBVIDEO_GET_CACHE",
       videoId: pageVideoId,
       targetLang: settings.targetLang || "vi",
-      glossaryHash: gHash,
     });
     if (epoch !== generation || whisperActive) return;
     if (cacheResp.ok && cacheResp.data && cacheResp.data.segments) {
@@ -610,12 +590,20 @@
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    let glossaryChanged = false;
+    let apiChanged = false;
+    let targetLangChanged = false;
+
+    if (changes.apiProfiles || changes.provider || changes.apiKey || changes.model || changes.customBaseUrl) {
+      apiChanged = true;
+    }
     if (changes.proLicense) {
       const lic = changes.proLicense.newValue;
       settings.isPro = Boolean(lic && lic.active && lic.key);
       if (!settings.isPro) {
         settings.bilingual = false;
         settings.dubbingEnabled = false;
+        settings.prefetchMode = "1m";
         audioSync.setEnabled(false);
         window.SubVideoOverlay.setDubState(false, "idle");
         window.SubVideoOverlay.setTuning({ bilingual: false });
@@ -633,20 +621,66 @@
       lastRenderedKey = "";
       renderCurrentSubtitle();
     }
+    if (changes.glossary) {
+      settings.glossary = Array.isArray(changes.glossary.newValue) ? changes.glossary.newValue : [];
+      glossaryChanged = true;
+    }
+    if (changes.translationStyle) {
+      settings.translationStyle = String(changes.translationStyle.newValue || "auto");
+      glossaryChanged = true;
+    }
+    if (changes.prefetchMode) {
+      settings.prefetchMode = String(changes.prefetchMode.newValue || "1m");
+      apiChanged = true;
+    }
+    if (changes.vieneuVoice) {
+      settings.vieneuVoice = String(changes.vieneuVoice.newValue || "");
+      audioSync.updateOptions({ voice: settings.vieneuVoice });
+    }
+    if (changes.dubVolume) settings.dubVolume = Number(changes.dubVolume.newValue);
+    if (changes.duckRatio) settings.duckRatio = Number(changes.duckRatio.newValue);
+    if (changes.baseSpeed) settings.baseSpeed = Number(changes.baseSpeed.newValue);
+    if (changes.offsetMs) settings.offsetMs = Number(changes.offsetMs.newValue);
+    if (changes.dubVolume || changes.duckRatio || changes.baseSpeed || changes.offsetMs) {
+      audioSync.updateOptions({
+        dubVolume: settings.dubVolume,
+        duckRatio: settings.duckRatio,
+        baseSpeed: settings.baseSpeed,
+        offsetMs: settings.offsetMs,
+      });
+      window.SubVideoOverlay.setTuning({
+        dubVolume: settings.dubVolume,
+        duckRatio: settings.duckRatio,
+        baseSpeed: settings.baseSpeed,
+        offsetMs: settings.offsetMs,
+      });
+    }
     if (changes.targetLang) {
       settings.targetLang = String(changes.targetLang.newValue || "vi");
+      targetLangChanged = true;
       window.SubVideoOverlay.setTargetLang(settings.targetLang);
       if (settings.targetLang !== "vi" && settings.dubbingEnabled) {
         settings.dubbingEnabled = false;
         audioSync.setEnabled(false);
         window.SubVideoOverlay.setDubState(false, "idle");
       }
-      if (!whisperActive && sentences.length > 0) {
+    }
+    if (apiChanged || targetLangChanged) {
+      retryAfterTs = 0;
+      consecutiveErrors = 0;
+    }
+    if (settings.enabled && (glossaryChanged || apiChanged || targetLangChanged) && !whisperActive) {
+      if (targetLangChanged && videoEl) {
+        void refreshVideo(true);
+        return;
+      }
+      if (glossaryChanged && !isNativeVi) {
         runToken += 1;
         translations.clear();
         inFlightKeys.clear();
         prefetchRunning = false;
-        isNativeVi = false;
+      }
+      if (sentences.length > 0 && !isNativeVi) {
         void runPrefetchLoop(runToken);
       }
     }
@@ -703,8 +737,28 @@
     }
   });
 
+  let domDirty = true;
+  if (typeof MutationObserver === "function" && document.documentElement) {
+    const observer = new MutationObserver(() => {
+      domDirty = true;
+    });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
   void refreshVideo();
   setInterval(() => {
-    if (chrome.runtime?.id && (!document.hidden || whisperActive) && settings.enabled) void refreshVideo();
+    if (!chrome.runtime?.id || (document.hidden && !whisperActive) || !settings.enabled) return;
+    if (
+      !domDirty &&
+      videoEl &&
+      videoEl.isConnected === true &&
+      !videoEl.mediaKeys &&
+      !videoEl.dataset?.svEncrypted &&
+      (videoEl.currentSrc || videoEl.src || "") === lastSource
+    ) {
+      return;
+    }
+    domDirty = false;
+    void refreshVideo();
   }, 1500);
 })();

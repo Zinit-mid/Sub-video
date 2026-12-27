@@ -10,7 +10,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
-from .config import Settings
+from .config import Settings, load_paired_extension_id
 
 # Định dạng Extension ID chuẩn của Chrome (32 ký tự a-p)
 _EXT_ORIGIN_RE = re.compile(r"^chrome-extension://([a-p]{32})$")
@@ -59,6 +59,7 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
         origin = request.headers.get("origin", "").strip()
         ext_id_header = request.headers.get("x-subvideo-extension-id", "").strip()
         sec_fetch_site = request.headers.get("sec-fetch-site", "").strip().lower()
+        locked_ext_id = self._settings.allowed_extension_id or load_paired_extension_id()
 
         verified_ext_id = ""
         if origin:
@@ -68,10 +69,10 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
                     status_code=403,
                     content={"error": "Chỉ chấp nhận yêu cầu từ Chrome Extension."},
                 )
-            if self._settings.allowed_extension_id and origin_ext_id != self._settings.allowed_extension_id:
+            if locked_ext_id and origin_ext_id != locked_ext_id:
                 return JSONResponse(
                     status_code=403,
-                    content={"error": "Origin không khớp ALLOWED_EXTENSION_ID trong server/.env."},
+                    content={"error": "Origin không khớp Extension ID đã ghép nối."},
                 )
             verified_ext_id = origin_ext_id
         else:
@@ -87,10 +88,10 @@ class ExtensionOnlyMiddleware(BaseHTTPMiddleware):
                     status_code=403,
                     content={"error": "Thiếu danh tính Chrome Extension hợp lệ."},
                 )
-            if self._settings.allowed_extension_id and ext_id_header != self._settings.allowed_extension_id:
+            if locked_ext_id and ext_id_header != locked_ext_id:
                 return JSONResponse(
                     status_code=403,
-                    content={"error": "Extension ID không khớp ALLOWED_EXTENSION_ID trong server/.env."},
+                    content={"error": "Extension ID không khớp Extension ID đã ghép nối."},
                 )
             verified_ext_id = ext_id_header
 

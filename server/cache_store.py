@@ -32,10 +32,16 @@ def wav_duration_ms(wav_bytes: bytes) -> int:
         return 0
 
 
+DEFAULT_MAX_CACHE_BYTES = 500 * 1024 * 1024  # 500 MB
+
+
 class CacheStore:
-    def __init__(self, cache_root: Path) -> None:
+    def __init__(self, cache_root: Path, max_cache_bytes: int = DEFAULT_MAX_CACHE_BYTES) -> None:
         self._root = cache_root
+        self._max_cache_bytes = max(10 * 1024 * 1024, int(max_cache_bytes))
+        self._writes_since_prune = 0
         self._root.mkdir(parents=True, exist_ok=True)
+        self.prune_audio_cache()
 
     def _video_dir(self, video_id: str) -> Path:
         if not _SAFE_ID_RE.match(video_id):
@@ -107,6 +113,10 @@ class CacheStore:
             raw = path.read_bytes()
             if len(raw) < 44:
                 return None
+            try:
+                os.utime(path, None)
+            except OSError:
+                pass
             return raw, wav_duration_ms(raw)
         except Exception:
             return None
@@ -117,3 +127,42 @@ class CacheStore:
         tmp = path.with_suffix(".wav.tmp")
         tmp.write_bytes(wav_bytes)
         os.replace(tmp, path)
+        self._writes_since_prune += 1
+        if self._writes_since_prune >= 20:
+            self._writes_since_prune = 0
+            self.prune_audio_cache()
+
+    def prune_audio_cache(self) -> int:
+        """Xóa các tệp .wav cũ nhất khi tổng dung lượng vượt ngưỡng max_cache_bytes."""
+        files: list[tuple[float, int, Path]] = []
+        total_bytes = 0
+        try:
+            for wav_path in self._root.rglob("*.wav"):
+                if not wav_path.is_file():
+                    continue
+                try:
+                    st = wav_path.stat()
+                    total_bytes += st.st_size
+                    files.append((st.st_mtime, st.st_size, wav_path))
+                except OSError:
+                    continue
+        except OSError:
+            return 0
+
+        if total_bytes <= self._max_cache_bytes:
+            return 0
+
+        # Xóa tệp lâu không dùng nhất trước, chừa lại ~85% ngưỡng để tránh dọn liên tục
+        target_bytes = int(self._max_cache_bytes * 0.85)
+        files.sort(key=lambda item: item[0])
+        removed = 0
+        for _mtime, size, wav_path in files:
+            if total_bytes <= target_bytes:
+                break
+            try:
+                wav_path.unlink(missing_ok=True)
+                total_bytes -= size
+                removed += 1
+            except OSError:
+                continue
+        return removed

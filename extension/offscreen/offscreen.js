@@ -1,30 +1,19 @@
 // Offscreen document: thu âm thanh tab đang phát qua tabCapture, phát lại nguyên vẹn ra loa,
-// dùng Silero VAD (@ricky0123/vad-web chạy cục bộ bằng ONNX/WASM) để cắt câu thông minh theo nhịp thở,
+// dùng AudioWorklet (pcm_worklet.js) cắt câu theo ngưỡng im lặng/thời lượng,
 // xuất WAV 16 kHz mono 16-bit PCM gửi về background.js (Groq whisper-large-v3-turbo hoặc local Whisper).
 
 const TARGET_SAMPLE_RATE = 16000;
-const REDEMPTION_FRAMES = 11; // ~352ms im lặng sau khi ngắt hơi (32ms/frame @ Silero v5)
-const MIN_SPEECH_FRAMES = 8;  // ~256ms tối thiểu để bỏ qua tạp âm ngắn
-const MAX_SPEECH_FRAMES = 150; // ~4.8 giây tối đa nếu người nói độc thoại không nghỉ
-const FRAME_MS = 32; // Silero v5: 512 samples / 16000 Hz = 32ms
 
 let activeStream = null;
 let audioCtx = null;
 let sourceNode = null;
-let vadInstance = null;
 let currentTabId = null;
 let clockEpoch = 0, firstChunk = true;
 
-// Fallback AudioWorklet (nếu Silero VAD không khởi tạo được)
 let processorNode = null;
 let silentGainNode = null;
 let fallbackChunks = [];
 let fallbackCollected = 0;
-
-// Bộ đệm chống độc thoại dài (> 4.8s không nghỉ) cho Silero VAD
-let speechFrameBuffer = [];
-let isSpeakingNow = false;
-let flushedMidSpeech = false;
 
 function float32ToInt16(floatSamples) {
   const out = new Int16Array(floatSamples.length);
@@ -122,7 +111,7 @@ function emitAudioChunk(int16Samples, direct = false) {
       db:Math.round(20*Math.log10(Math.max(rms,0.000001)))});
   }
   if (rms < 0.0004) return;
-  if (direct && (Date.now() - lastSpeech < 3000 || (isSpeakingNow && Date.now() - lastSpeech < 6000))) return;
+  if (direct && Date.now() - lastSpeech < 3000) return;
   if (!direct) lastSpeech = Date.now();
 
   const wavBase64 = encodeWavBase64(int16Samples, TARGET_SAMPLE_RATE);
@@ -139,13 +128,6 @@ function emitAudioChunk(int16Samples, direct = false) {
 function stopCapture() {
   lastSpeech = 0;
   if (processorNode) processorNode.port.onmessage = null;
-  if (vadInstance) {
-    const inst = vadInstance;
-    vadInstance = null;
-    try {
-      void inst.destroy();
-    } catch (_e) {}
-  }
   if (processorNode) {
     try {
       processorNode.disconnect();
@@ -178,15 +160,12 @@ function stopCapture() {
     });
     activeStream = null;
   }
-  speechFrameBuffer = [];
-  isSpeakingNow = false;
-  flushedMidSpeech = false;
   fallbackChunks = [];
   fallbackCollected = 0;
   currentTabId = null;
 }
 
-async function startFallbackWorklet(cloud = false) {
+async function startPcmWorklet(cloud = false) {
   await audioCtx.audioWorklet.addModule(chrome.runtime.getURL("offscreen/pcm_worklet.js"));
   processorNode = new AudioWorkletNode(audioCtx, "subvideo-pcm-processor");
   sourceNode.connect(processorNode);
@@ -200,15 +179,13 @@ async function startFallbackWorklet(cloud = false) {
   let quiet = 0, epoch = clockEpoch;
   processorNode.port.onmessage = (ev) => {
     if (!currentTabId || !ev.data) return;
-    if (epoch!==clockEpoch) { quiet=0; epoch=clockEpoch; }
+    if (epoch !== clockEpoch) { quiet = 0; epoch = clockEpoch; }
     const ch = ev.data;
     fallbackChunks.push(ch);
     fallbackCollected += ch.length;
-    if (cloud) {
-      let energy = 0;
-      for (const value of ch) energy += value * value;
-      quiet = energy < ch.length * 0.000001 ? quiet + ch.length : 0;
-    }
+    let energy = 0;
+    for (const value of ch) energy += value * value;
+    quiet = energy < ch.length * 0.000001 ? quiet + ch.length : 0;
     if (shouldFlush(cloud, fallbackCollected / rate, quiet / rate, firstChunk)) {
       quiet = 0;
       const toProcess = fallbackChunks;
@@ -220,88 +197,10 @@ async function startFallbackWorklet(cloud = false) {
   };
 }
 
-async function startSileroVad() {
-  if (!window.vad || !window.vad.MicVAD) {
-    throw new Error("Silero VAD library not loaded");
-  }
-  const vendorBase = chrome.runtime.getURL("offscreen/vendor/");
-  const streamRef = activeStream;
-  const ctxRef = audioCtx;
-
-  speechFrameBuffer = [];
-  isSpeakingNow = false;
-  flushedMidSpeech = false;
-
-  const instance = await window.vad.MicVAD.new({
-    audioContext: ctxRef,
-    getStream: async () => streamRef,
-    pauseStream: async () => {},
-    resumeStream: async () => streamRef,
-    baseAssetPath: vendorBase,
-    onnxWASMBasePath: vendorBase,
-    model: "v5",
-    processorType: "AudioWorklet",
-    positiveSpeechThreshold: 0.55,
-    negativeSpeechThreshold: 0.4,
-    redemptionMs: REDEMPTION_FRAMES * FRAME_MS, // ~352ms (11 frames)
-    minSpeechMs: MIN_SPEECH_FRAMES * FRAME_MS,  // ~256ms (8 frames)
-    preSpeechPadMs: 224,
-    startOnLoad: true,
-    ortConfig: (ort) => {
-      if (ort && ort.env && ort.env.wasm) {
-        ort.env.wasm.numThreads = 1;
-        ort.env.wasm.wasmPaths = vendorBase;
-      }
-    },
-    onSpeechStart: () => {
-      isSpeakingNow = true;
-      flushedMidSpeech = false;
-      speechFrameBuffer = [];
-    },
-    onFrameProcessed: (_probs, frame) => {
-      if (!isSpeakingNow || !frame) return;
-      speechFrameBuffer.push(new Float32Array(frame));
-      // Giới hạn tối đa ~4.8s (150 frames) nếu người nói độc thoại dài không nghỉ
-      if (speechFrameBuffer.length >= MAX_SPEECH_FRAMES) {
-        const merged = concatFloat32(speechFrameBuffer);
-        speechFrameBuffer = [];
-        flushedMidSpeech = true;
-        emitAudioChunk(float32ToInt16(merged));
-      }
-    },
-    onVADMisfire: () => {
-      isSpeakingNow = false;
-      flushedMidSpeech = false;
-      speechFrameBuffer = [];
-    },
-    onSpeechEnd: (audioFloat32) => {
-      const remainingFrames = speechFrameBuffer;
-      const wasFlushed = flushedMidSpeech;
-      isSpeakingNow = false;
-      flushedMidSpeech = false;
-      speechFrameBuffer = [];
-
-      if (wasFlushed) {
-        // Chỉ gửi phần đuôi còn lại nếu đủ dài (>= minSpeechFrames)
-        if (remainingFrames.length >= MIN_SPEECH_FRAMES) {
-          emitAudioChunk(float32ToInt16(concatFloat32(remainingFrames)));
-        }
-        return;
-      }
-
-      if (audioFloat32 && audioFloat32.length > 0) {
-        emitAudioChunk(float32ToInt16(audioFloat32));
-      }
-    },
-  });
-  if (audioCtx === ctxRef) vadInstance = instance;
-  else await instance.destroy();
-}
-
 function shouldFlush(cloud, seconds, silence, first=false) {
-  if (!cloud) return seconds>=3;
-  if (first) return seconds>=2.2 || (seconds>=1.2 && silence>=0.18);
-  return seconds>=4.5 || (seconds>=4.1 && silence>=0.15);
+  if (!cloud) return seconds >= 3 || (seconds >= 1.8 && silence >= 0.25);
+  if (first) return seconds >= 2.2 || (seconds >= 1.2 && silence >= 0.18);
+  return seconds >= 4.5 || (seconds >= 4.1 && silence >= 0.15);
 }
 
 async function startCapture(streamId, tabId, cloud) {
@@ -338,22 +237,8 @@ async function startCapture(streamId, tabId, cloud) {
   sourceNode.connect(audioCtx.destination);
 
   if (audioCtx.state !== "running") throw Error("Chrome chưa cho chạy âm thanh. Hãy phát video và thử lại.");
-  try {
-    await startFallbackWorklet(cloud);
-    if (cloud) return {vadEngine:"pcm-cloud"};
-  } catch (err) {
-    console.warn("PCM unavailable", err);
-    await startSileroVad();
-    return {vadEngine:"silero-v5"};
-  }
-  // PCM remains available if Silero stalls or never recognizes quiet voices.
-  const ctx = audioCtx;
-  lastSpeech = Date.now();
-  void startSileroVad().catch(err => {
-    if (ctx === audioCtx) lastSpeech = 0;
-    console.warn("Using PCM", err);
-  });
-  return {vadEngine:"pcm+silero"};
+  await startPcmWorklet(cloud);
+  return { vadEngine: cloud ? "pcm-cloud" : "pcm-local" };
 }
 
 // Keep MV3 session state alive during long silences. Stop orphaned streams.
@@ -374,8 +259,6 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     firstChunk = true;
     fallbackChunks = [];
     fallbackCollected = 0;
-    speechFrameBuffer = [];
-    isSpeakingNow = false;
     sendResponse({ok:true});
     return false;
   }

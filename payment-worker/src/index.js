@@ -17,9 +17,21 @@ function corsHeaders() {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-SubVideo-Device-Id",
     "Content-Type": "application/json; charset=utf-8",
   };
+}
+
+function timingSafeEqualStr(a, b) {
+  const enc = new TextEncoder();
+  const ba = enc.encode(String(a || ""));
+  const bb = enc.encode(String(b || ""));
+  const len = Math.max(ba.length, bb.length);
+  let diff = ba.length ^ bb.length;
+  for (let i = 0; i < len; i += 1) {
+    diff |= (ba[i] || 0) ^ (bb[i] || 0);
+  }
+  return diff === 0;
 }
 
 function jsonResp(data, status = 200) {
@@ -111,7 +123,7 @@ async function handleCreateOrder(request, env) {
     amount: cfg.priceVnd,
     createdAt: now,
     expiresAt: now + ORDER_EXPIRE_MS,
-    deviceId: String(body.deviceId || "").slice(0, 64),
+    deviceId: String(body.deviceId || "").trim().slice(0, 64),
     licenseKey: null,
     paidAt: null,
   };
@@ -132,7 +144,7 @@ async function handleCreateOrder(request, env) {
   });
 }
 
-async function handleOrderStatus(url, env) {
+async function handleOrderStatus(request, url, env) {
   if (!env.SUBVIDEO_KV) {
     return jsonResp({ ok: false, error: "Thiếu KV Namespace SUBVIDEO_KV." }, 503);
   }
@@ -147,6 +159,16 @@ async function handleOrderStatus(url, env) {
   }
 
   const order = JSON.parse(raw);
+  const reqDeviceId = String(
+    request.headers.get("X-SubVideo-Device-Id") || url.searchParams.get("deviceId") || ""
+  )
+    .trim()
+    .slice(0, 64);
+
+  if (order.deviceId && (!reqDeviceId || !timingSafeEqualStr(order.deviceId, reqDeviceId))) {
+    return jsonResp({ ok: false, error: "Thiết bị không khớp đơn hàng này." }, 403);
+  }
+
   if (order.status === "paid" && order.licenseKey) {
     return jsonResp({
       ok: true,
@@ -175,13 +197,16 @@ async function handleSepayWebhook(request, env) {
     return jsonResp({ success: false, message: "KV missing" }, 500);
   }
 
-  // Xác thực Authorization header từ SePay: "Apikey <SEPAY_API_KEY>"
-  if (cfg.sepayApiKey) {
-    const auth = String(request.headers.get("Authorization") || "").trim();
-    const expected = `Apikey ${cfg.sepayApiKey}`;
-    if (auth !== expected) {
-      return jsonResp({ success: false, message: "Unauthorized" }, 401);
-    }
+  // Bắt buộc cấu hình SEPAY_API_KEY (fail-closed) để ngăn giả mạo webhook
+  if (!cfg.sepayApiKey) {
+    return jsonResp({ success: false, message: "Webhook secret not configured" }, 503);
+  }
+
+  // Xác thực Authorization header từ SePay: "Apikey <SEPAY_API_KEY>" bằng so sánh constant-time
+  const auth = String(request.headers.get("Authorization") || "").trim();
+  const expected = `Apikey ${cfg.sepayApiKey}`;
+  if (!timingSafeEqualStr(auth, expected)) {
+    return jsonResp({ success: false, message: "Unauthorized" }, 401);
   }
 
   let payload;
@@ -197,9 +222,25 @@ async function handleSepayWebhook(request, env) {
     return jsonResp({ success: true, ignored: "not_incoming" });
   }
 
+  // Kiểm tra đúng số tài khoản nhận (nếu SePay gửi kèm)
+  const incomingAcc = String(payload.accountNumber || "").replace(/\s+/g, "");
+  const expectedAcc = cfg.bankAccount.replace(/\s+/g, "");
+  if (incomingAcc && expectedAcc && incomingAcc !== expectedAcc) {
+    return jsonResp({ success: true, ignored: "account_mismatch" });
+  }
+
+  // Chống xử lý trùng lặp theo mã giao dịch SePay
+  const sepayTxId = payload.id != null && String(payload.id).trim() ? String(payload.id).trim() : "";
+  if (sepayTxId) {
+    const seenTx = await env.SUBVIDEO_KV.get(`sepay_tx:${sepayTxId}`);
+    if (seenTx) {
+      return jsonResp({ success: true, duplicate: true, sepayId: sepayTxId });
+    }
+  }
+
   const amount = Number(payload.transferAmount || 0);
-  if (amount < cfg.priceVnd) {
-    return jsonResp({ success: true, ignored: "amount_too_low", amount });
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return jsonResp({ success: true, ignored: "invalid_amount", amount });
   }
 
   const haystack = `${payload.code || ""} ${payload.content || ""} ${payload.description || ""}`.toUpperCase();
@@ -217,6 +258,11 @@ async function handleSepayWebhook(request, env) {
   }
 
   const order = JSON.parse(rawOrder);
+  const requiredAmount = Math.max(1000, Number(order.amount || cfg.priceVnd));
+  if (amount < requiredAmount) {
+    return jsonResp({ success: true, ignored: "amount_too_low", amount, requiredAmount });
+  }
+
   if (order.status === "paid" && order.licenseKey) {
     return jsonResp({ success: true, duplicate: true, orderCode });
   }
@@ -238,6 +284,10 @@ async function handleSepayWebhook(request, env) {
 
   // Lưu vĩnh viễn bản quyền trong KV (không đặt TTL)
   await env.SUBVIDEO_KV.put(`lic:${licenseKey}`, JSON.stringify(licenseRecord));
+
+  if (sepayTxId) {
+    await env.SUBVIDEO_KV.put(`sepay_tx:${sepayTxId}`, orderCode, { expirationTtl: 30 * 86400 });
+  }
 
   // Cập nhật đơn hàng để Extension đang mở nhận được ngay (giữ 24 giờ để khách kịp chép key)
   order.status = "paid";
@@ -329,7 +379,7 @@ export default {
       return handleCreateOrder(request, env);
     }
     if (request.method === "GET" && path === "/api/orders/status") {
-      return handleOrderStatus(url, env);
+      return handleOrderStatus(request, url, env);
     }
     if (request.method === "POST" && path === "/api/webhook/sepay") {
       return handleSepayWebhook(request, env);

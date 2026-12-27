@@ -148,22 +148,31 @@ window.SubVideoTiming ??= (() => {
       if (!active || !cloud || !video || video.paused || video.seeking || reader) return;
       try { reader = prepare(video,epoch,send); } catch {}
     }
+    function startClock() {
+      if (clock || !video) return;
+      clock = setInterval(() => { if (settings().enabled) update(); }, 50);
+    }
+    function stopClock() {
+      if (!clock) return;
+      clearInterval(clock);
+      clock = null;
+    }
     function bind(v) {
       if (v===video) return;
       abort?.abort();
-      clearInterval(clock);
+      stopClock();
       if (video) reset();
       video = v;
       if (!video) return;
       abort = new AbortController();
       const on = (event,fn) => video.addEventListener(event,fn,{signal:abort.signal});
       on("seeking",reset);
-      on("seeked",()=>{update();start();});
+      on("seeked",()=>{update();start();if(!video.paused) startClock();});
       on("ratechange",()=>{reset();start();});
-      on("pause",()=>{reader?.();reader=null; if(active) void send({type:"SV_PAUSE_CLOCK",epoch});});
-      on("play",()=>{if (active && cues.length) reset(); start();});
-      on("ended",reset);
-      clock = setInterval(()=>{if (settings().enabled) update();},50);
+      on("pause",()=>{reader?.();reader=null; stopClock(); if(active) void send({type:"SV_PAUSE_CLOCK",epoch});});
+      on("play",()=>{if (active && cues.length) reset(); start(); startClock();});
+      on("ended",()=>{reset(); stopClock();});
+      startClock();
       start();
     }
     function state(enabled,mode) {

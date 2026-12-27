@@ -71,7 +71,7 @@ function updateCountdown() {
   if (leftMs <= 0) {
     stopTimers();
     statusPill.classList.add("expired");
-    statusText.textContent = "Mã đơn hàng đã hết hạn. Vui lòng bấm Tạo mã mới.";
+    statusText.textContent = "Đã hết thời gian đếm ngược. Nếu bạn vừa chuyển khoản, bấm Kiểm tra ngay hoặc tạo mã mới.";
   }
 }
 
@@ -110,11 +110,15 @@ async function pollOrderOnce(manual = false) {
     if (res.ok && res.status === "expired") {
       stopTimers();
       statusPill.classList.add("expired");
-      statusText.textContent = "Mã đơn hàng đã hết hạn. Vui lòng bấm Tạo mã mới.";
+      statusText.textContent = manual
+        ? "Chưa ghi nhận giao dịch cho mã này (đã quá 15 phút). Nếu vừa chuyển, đợi vài giây rồi bấm Kiểm tra ngay lại, hoặc bấm Tạo mã mới."
+        : "Đã hết thời gian đếm ngược. Nếu bạn vừa chuyển khoản, bấm Kiểm tra ngay hoặc tạo mã mới.";
       return;
     }
     if (manual) {
-      statusText.textContent = "Chưa thấy giao dịch vào — hệ thống vẫn đang tự kiểm tra mỗi 3 giây...";
+      statusText.textContent = res.ok
+        ? "Chưa thấy giao dịch vào — hệ thống vẫn đang tự kiểm tra mỗi 3 giây..."
+        : res.error || "Không kiểm tra được đơn hàng. Vui lòng thử lại.";
     }
   } finally {
     checking = false;

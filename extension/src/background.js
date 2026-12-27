@@ -3,117 +3,8 @@
 // - Mốc 2: Gọi máy chủ cục bộ 127.0.0.1 (/tts) khi người dùng bật Lồng tiếng VieNeu-TTS.
 // - Mốc 3: Hỗ trợ trang web HTML5 khác (trừ Netflix/DRM) và Whisper trực tiếp (tabCapture + offscreen -> /asr).
 
-const PROVIDERS = {
-  gemini: {
-    label: "Google Gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
-    defaultModel: "gemini-3.1-flash-lite",
-    protocol: "openai",
-  },
-  claude: {
-    label: "Anthropic Claude",
-    baseUrl: "https://api.anthropic.com/v1",
-    defaultModel: "claude-haiku-4-5-20251001",
-    protocol: "anthropic",
-  },
-  groq: {
-    label: "Groq",
-    baseUrl: "https://api.groq.com/openai/v1",
-    defaultModel: "openai/gpt-oss-20b",
-    protocol: "openai",
-  },
-  openai: {
-    label: "OpenAI",
-    baseUrl: "https://api.openai.com/v1",
-    defaultModel: "gpt-4.1-mini",
-    protocol: "openai",
-  },
-  deepseek: {
-    label: "DeepSeek",
-    baseUrl: "https://api.deepseek.com/v1",
-    defaultModel: "deepseek-flash",
-    protocol: "openai",
-  },
-  openrouter: {
-    label: "OpenRouter",
-    baseUrl: "https://openrouter.ai/api/v1",
-    defaultModel: "google/gemini-2.5-flash-lite",
-    protocol: "openai",
-  },
-  custom: {
-    label: "Tùy chỉnh (OpenAI-compatible)",
-    baseUrl: "",
-    defaultModel: "",
-    protocol: "openai",
-  },
-};
+importScripts("bg/constants.js", "bg/cache.js", "bg/license.js", "bg/local_server.js");
 
-const DRM_BLOCKED_HOSTS = [
-  "netflix.com",
-  "disneyplus.com",
-  "hbomax.com",
-  "max.com",
-  "primevideo.com",
-  "tv.apple.com",
-  "hulu.com",
-  "peacocktv.com",
-  "paramountplus.com",
-  "crunchyroll.com",
-  "fptplay.vn",
-  "vieon.vn",
-  "tv360.vn",
-  "kplus.vn",
-  "galaxyplay.vn",
-  "spotify.com",
-];
-
-const TARGET_LANGUAGES = {
-  vi: { name: "Tiếng Việt", native: "Tiếng Việt", unit: "âm tiết", ratePerSec: 4.8 },
-  en: { name: "English", native: "English", unit: "từ", ratePerSec: 2.8 },
-  ja: { name: "Japanese", native: "日本語 (Tiếng Nhật)", unit: "ký tự", ratePerSec: 5.5 },
-  ko: { name: "Korean", native: "한국어 (Tiếng Hàn)", unit: "ký tự", ratePerSec: 4.8 },
-  zh: { name: "Simplified Chinese", native: "中文 (Tiếng Trung)", unit: "ký tự", ratePerSec: 4.5 },
-  fr: { name: "French", native: "Français (Tiếng Pháp)", unit: "từ", ratePerSec: 2.7 },
-  de: { name: "German", native: "Deutsch (Tiếng Đức)", unit: "từ", ratePerSec: 2.5 },
-  es: { name: "Spanish", native: "Español (Tiếng Tây Ban Nha)", unit: "từ", ratePerSec: 2.9 },
-  th: { name: "Thai", native: "ภาษาไทย (Tiếng Thái)", unit: "ký tự", ratePerSec: 12.0 },
-};
-
-const GUMROAD_PRODUCT_ID = "Vk4IbRd0NGFDvRNnIWfL0Q==";
-const GUMROAD_CHECKOUT_URL = "https://minhloi5.gumroad.com/l/subvideo-pro?wanted=true";
-const FREE_TARGET_LANGS = new Set(["vi", "en"]);
-const MAX_LICENSE_USES = 5;
-
-const DEFAULT_SETTINGS = {
-  provider: "gemini",
-  apiKey: "",
-  model: "gemini-3.1-flash-lite",
-  customBaseUrl: "",
-  apiProfiles: [],
-  uiLang: "vi",
-  targetLang: "vi",
-  translationStyle: "auto",
-  bilingual: false,
-  glossary: [],
-  prefetchMode: "1m",
-  enabled: false,
-  dubbingEnabled: false,
-  dubVolume: 1.0,
-  duckRatio: 0.2,
-  baseSpeed: 1.0,
-  offsetMs: 0,
-  serverPort: 18765,
-  serverToken: "",
-  vieneuVoice: "",
-  proLicense: null,
-};
-
-const DB_NAME = "SubVideoCacheDB";
-const DB_VERSION = 1;
-const STORE_VIDEOS = "videos";
-const MAX_CACHED_VIDEOS = 100;
-
-let dbPromise = null;
 let whisperTabId = null;
 let liveDocument;
 let liveStats = {};
@@ -159,9 +50,68 @@ const quota = {};
 const liveCache = new Map();
 let clockEpoch = 0, aheadUntil = 0;
 let sessionId = 0, nextAsr = 0, retryTimer, chatTimer;
-const limitsReady = chrome.storage?.session?.get("svRateLimits").then(data => {
+let pendingChatRetry = null;
+
+function saveProfileCooldowns() {
+  const now = Date.now();
+  const obj = {};
+  for (const [k, v] of profileCooldownUntil.entries()) {
+    if (v > now) obj[k] = v;
+  }
+  void chrome.storage?.session?.set({ svProfileCooldowns: obj }).catch(() => {});
+}
+function setProfileCooldown(id, until) {
+  profileCooldownUntil.set(id, until);
+  saveProfileCooldowns();
+}
+function clearProfileCooldown(id) {
+  if (id === undefined) profileCooldownUntil.clear();
+  else profileCooldownUntil.delete(id);
+  saveProfileCooldowns();
+}
+
+const limitsReady = chrome.storage?.session?.get(["svRateLimits", "svProfileCooldowns"]).then(data => {
   for (const name of ["asr","chat"]) limits[name] = Math.max(limits[name], Number(data?.svRateLimits?.[name]) || 0);
+  const now = Date.now();
+  const savedCooldowns = data?.svProfileCooldowns;
+  if (savedCooldowns && typeof savedCooldowns === "object") {
+    for (const [k, v] of Object.entries(savedCooldowns)) {
+      const ts = Number(v) || 0;
+      if (ts > now) profileCooldownUntil.set(k, Math.max(profileCooldownUntil.get(k) || 0, ts));
+    }
+  }
 }).catch(() => {});
+
+const ALARM_ASR_RETRY = "sv_asr_retry";
+const ALARM_CHAT_RETRY = "sv_chat_retry";
+function scheduleAlarmBackup(name, delayMs) {
+  if (!chrome.alarms?.create || delayMs < 20000) return;
+  try {
+    chrome.alarms.create(name, { when: Date.now() + delayMs });
+  } catch (_e) {}
+}
+function clearAlarmBackup(name) {
+  if (!chrome.alarms?.clear) return;
+  try {
+    void chrome.alarms.clear(name);
+  } catch (_e) {}
+}
+if (chrome.alarms?.onAlarm?.addListener) {
+  chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === ALARM_ASR_RETRY && retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+      drainAudio();
+    } else if (alarm.name === ALARM_CHAT_RETRY && pendingChatRetry) {
+      const job = pendingChatRetry;
+      pendingChatRetry = null;
+      if (chatTimer) { clearTimeout(chatTimer); chatTimer = null; }
+      if (job.session === sessionId && job.seq === lastDisplayedLiveSeq) {
+        void translateAndDisplayLive(job.tabId, job.seq, job.text, job.lang);
+      }
+    }
+  });
+}
 function retryDelay(resp) {
   const raw = resp.headers?.get("retry-after")?.trim();
   if (!raw) return 60000;
@@ -195,154 +145,6 @@ function rememberLive(key, value) {
 }
 function availableAt(p) {
   return Math.max(profileCooldownUntil.get(p.id)||0,p.provider==="groq" ? limits.chat : 0);
-}
-
-function isBlockedDrmUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl || "");
-    if (u.protocol !== "http:" && u.protocol !== "https:") return true;
-    const h = u.hostname.toLowerCase();
-    return DRM_BLOCKED_HOSTS.some((d) => h === d || h.endsWith(`.${d}`));
-  } catch (_e) {
-    return true;
-  }
-}
-
-function isYouTubeUrl(rawUrl) {
-  try {
-    const u = new URL(rawUrl || "");
-    return u.hostname === "www.youtube.com" || u.hostname === "youtube.com";
-  } catch (_e) {
-    return false;
-  }
-}
-
-function openCacheDb() {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_VIDEOS)) {
-        const store = db.createObjectStore(STORE_VIDEOS, { keyPath: "videoId" });
-        store.createIndex("updatedAt", "updatedAt", { unique: false });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  return dbPromise;
-}
-
-async function idbGetVideo(videoId) {
-  const db = await openCacheDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_VIDEOS, "readonly");
-    const req = tx.objectStore(STORE_VIDEOS).get(videoId);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function idbSaveSegments(videoId, { sourceLang, isNativeVi, model, glossaryHash, newSegments }) {
-  const db = await openCacheDb();
-  const existing = (await idbGetVideo(videoId)) || {
-    videoId,
-    sourceLang: sourceLang || "",
-    isNativeVi: Boolean(isNativeVi),
-    model: model || "",
-    updatedAt: 0,
-    segments: {},
-  };
-
-  existing.sourceLang = sourceLang || existing.sourceLang;
-  existing.isNativeVi = Boolean(isNativeVi);
-  existing.model = model || existing.model;
-  existing.glossaryHash = glossaryHash || existing.glossaryHash || "";
-  existing.updatedAt = Date.now();
-  existing.segments = Object.assign({}, existing.segments, newSegments);
-
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_VIDEOS, "readwrite");
-    tx.objectStore(STORE_VIDEOS).put(existing);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-
-  await trimOldCacheVideos(db);
-}
-
-async function trimOldCacheVideos(db) {
-  try {
-    const all = await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_VIDEOS, "readonly");
-      const req = tx.objectStore(STORE_VIDEOS).getAll();
-      req.onsuccess = () => resolve(req.result || []);
-      req.onerror = () => reject(req.error);
-    });
-    if (all.length <= MAX_CACHED_VIDEOS) return;
-    all.sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
-    const toDelete = all.slice(0, all.length - MAX_CACHED_VIDEOS);
-    await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_VIDEOS, "readwrite");
-      const store = tx.objectStore(STORE_VIDEOS);
-      for (const item of toDelete) store.delete(item.videoId);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch (_e) {}
-}
-
-async function idbClearAll() {
-  const db = await openCacheDb();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_VIDEOS, "readwrite");
-    tx.objectStore(STORE_VIDEOS).clear();
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-}
-
-async function idbStats() {
-  try {
-    const db = await openCacheDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_VIDEOS, "readonly");
-      const req = tx.objectStore(STORE_VIDEOS).count();
-      req.onsuccess = () => resolve(req.result || 0);
-      req.onerror = () => reject(req.error);
-    });
-  } catch (_e) {
-    return 0;
-  }
-}
-
-function normalizeProfile(raw, idx = 0) {
-  const apiKey = typeof raw?.apiKey === "string" ? raw.apiKey.trim() : "";
-  let provider = PROVIDERS[raw?.provider] ? raw.provider : "gemini";
-  let preset = PROVIDERS[provider];
-  let model =
-    typeof raw?.model === "string" && raw.model.trim() ? raw.model.trim() : preset.defaultModel;
-  const customBaseUrl = typeof raw?.customBaseUrl === "string" ? raw.customBaseUrl.trim() : "";
-
-  if (apiKey.startsWith("gsk_") && provider === "gemini") {
-    provider = "groq";
-    model = PROVIDERS.groq.defaultModel;
-  }
-  // Tự bảo vệ nếu dán key Claude mà đang để mặc định Gemini
-  if (apiKey.startsWith("sk-ant-") && provider === "gemini") {
-    provider = "claude";
-    preset = PROVIDERS.claude;
-    if (!model || model.startsWith("gemini-")) model = preset.defaultModel;
-  }
-
-  return {
-    id: typeof raw?.id === "string" && raw.id.trim() ? raw.id.trim() : `p_${idx + 1}`,
-    provider,
-    apiKey,
-    model,
-    customBaseUrl,
-  };
 }
 
 async function getSettings() {
@@ -415,6 +217,7 @@ async function getSettings() {
     prefetchMode:
       isPro && ["1m", "5m", "full"].includes(stored.prefetchMode) ? stored.prefetchMode : "1m",
     enabled: Boolean(stored.enabled),
+    autoListen: Boolean(stored.autoListen),
     dubbingEnabled: isPro ? Boolean(stored.dubbingEnabled) : false,
     dubVolume: stored.dubVolume !== undefined ? Number(stored.dubVolume) : DEFAULT_SETTINGS.dubVolume,
     duckRatio: stored.duckRatio !== undefined ? Number(stored.duckRatio) : DEFAULT_SETTINGS.duckRatio,
@@ -427,297 +230,6 @@ async function getSettings() {
     proLicense,
   };
 }
-
-function maskLicenseKey(rawKey) {
-  const clean = String(rawKey || "").trim();
-  if (clean.length <= 12) return "••••";
-  return `${clean.slice(0, 8)}-••••-${clean.slice(-8)}`;
-}
-
-async function verifyGumroadKey(rawKey, { incrementUses = true } = {}) {
-  const licenseKey = String(rawKey || "").trim();
-  if (!licenseKey || licenseKey.length < 8) {
-    return { ok: false, error: "Vui lòng nhập đúng mã License Key nhận từ Gumroad." };
-  }
-
-  const form = new URLSearchParams();
-  form.set("product_id", GUMROAD_PRODUCT_ID);
-  form.set("license_key", licenseKey);
-  form.set("increment_uses_count", incrementUses ? "true" : "false");
-
-  let resp;
-  try {
-    resp = await fetch("https://api.gumroad.com/v2/licenses/verify", {
-      method: "POST",
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: form.toString(),
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      networkError: true,
-      error: `Không kết nối được máy chủ xác thực Gumroad: ${err.message || err}`,
-    };
-  }
-
-  let data = null;
-  try {
-    data = await resp.json();
-  } catch (_e) {
-    return { ok: false, error: `Phản hồi từ Gumroad không hợp lệ (HTTP ${resp.status}).` };
-  }
-
-  if (!data || !data.success) {
-    return {
-      ok: false,
-      invalid: true,
-      error: (data && data.message) || "Mã License Key không hợp lệ hoặc không thuộc SubVideo Pro.",
-    };
-  }
-
-  const purchase = data.purchase || {};
-  if (purchase.refunded || purchase.chargebacked || purchase.disputed) {
-    return {
-      ok: false,
-      invalid: true,
-      error: "Mã License Key này đã bị hoàn tiền hoặc vô hiệu hóa.",
-    };
-  }
-
-  const uses = Number(data.uses) || 1;
-  if (incrementUses && uses > MAX_LICENSE_USES) {
-    return {
-      ok: false,
-      invalid: true,
-      error: `Mã License Key đã vượt quá giới hạn kích hoạt (${MAX_LICENSE_USES} thiết bị).`,
-    };
-  }
-
-  const licenseObj = {
-    active: true,
-    key: licenseKey,
-    keyMasked: maskLicenseKey(licenseKey),
-    email: String(purchase.email || ""),
-    verifiedAt: Date.now(),
-    uses,
-  };
-  await chrome.storage.local.set({ proLicense: licenseObj });
-  return { ok: true, isPro: true, proLicense: licenseObj };
-}
-
-// Sau khi deploy Cloudflare Worker trong thư mục payment-worker/, dán URL Worker vào đây (không có dấu / cuối):
-// Ví dụ: "https://subvideo-pay.minhloi.workers.dev"
-const VIETQR_API_BASE = "https://subvideo-pay.minhloi8385.workers.dev";
-
-async function getOrCreateDeviceId() {
-  const stored = await chrome.storage.local.get(["subvideoDeviceId"]);
-  if (stored.subvideoDeviceId && typeof stored.subvideoDeviceId === "string") {
-    return stored.subvideoDeviceId;
-  }
-  const bytes = new Uint8Array(12);
-  crypto.getRandomValues(bytes);
-  const id = `dv_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-  await chrome.storage.local.set({ subvideoDeviceId: id });
-  return id;
-}
-
-function isVietQrKey(rawKey) {
-  return /^SVVN-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(String(rawKey || "").trim());
-}
-
-function getVietQrApiBase() {
-  return String(VIETQR_API_BASE || "").trim().replace(/\/+$/, "");
-}
-
-async function verifyVietQrKey(rawKey, { incrementUses = true } = {}) {
-  const licenseKey = String(rawKey || "").trim().toUpperCase();
-  const base = getVietQrApiBase();
-  if (!base) {
-    return {
-      ok: false,
-      error: "Chưa cấu hình máy chủ VietQR (VIETQR_API_BASE). Hãy deploy payment-worker lên Cloudflare trước.",
-    };
-  }
-
-  const deviceId = await getOrCreateDeviceId();
-  let resp;
-  try {
-    resp = await fetch(`${base}/api/license/verify`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ licenseKey, deviceId, incrementUses }),
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      networkError: true,
-      error: `Không kết nối được máy chủ xác thực VietQR: ${err.message || err}`,
-    };
-  }
-
-  let data = null;
-  try {
-    data = await resp.json();
-  } catch (_e) {
-    return { ok: false, error: `Phản hồi máy chủ VietQR không hợp lệ (HTTP ${resp.status}).` };
-  }
-
-  if (!resp.ok || !data || !data.ok || !data.active) {
-    return {
-      ok: false,
-      invalid: resp.status === 403 || resp.status === 404 || Boolean(data && data.revoked),
-      error: (data && data.error) || "Mã bản quyền VietQR không hợp lệ.",
-    };
-  }
-
-  const licenseObj = {
-    active: true,
-    provider: "vietqr",
-    key: licenseKey,
-    keyMasked: data.keyMasked || maskLicenseKey(licenseKey),
-    email: data.orderCode ? `VietQR · ${data.orderCode}` : "VietQR",
-    verifiedAt: Date.now(),
-    uses: Number(data.uses) || 1,
-  };
-  await chrome.storage.local.set({ proLicense: licenseObj });
-  return { ok: true, isPro: true, proLicense: licenseObj };
-}
-
-async function verifyProLicenseKey(rawKey, opts = { incrementUses: true }) {
-  if (isVietQrKey(rawKey)) {
-    return verifyVietQrKey(rawKey, opts);
-  }
-  return verifyGumroadKey(rawKey, opts);
-}
-
-async function createVietQrOrder() {
-  const base = getVietQrApiBase();
-  if (!base) {
-    return {
-      ok: false,
-      notConfigured: true,
-      error:
-        "Thanh toán VietQR tự động chưa được gắn URL Cloudflare Worker. Chủ tiện ích hãy deploy thư mục payment-worker/ rồi dán URL vào VIETQR_API_BASE.",
-    };
-  }
-
-  const deviceId = await getOrCreateDeviceId();
-  try {
-    const resp = await fetch(`${base}/api/orders/create`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ deviceId }),
-    });
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data || !data.ok) {
-      return { ok: false, error: (data && data.error) || `Không tạo được đơn VietQR (HTTP ${resp.status}).` };
-    }
-    return data;
-  } catch (err) {
-    return { ok: false, error: `Lỗi kết nối máy chủ VietQR: ${err.message || err}` };
-  }
-}
-
-async function checkVietQrOrder(orderCode) {
-  const base = getVietQrApiBase();
-  if (!base) return { ok: false, notConfigured: true, error: "Chưa cấu hình máy chủ VietQR." };
-  const code = String(orderCode || "").trim().toUpperCase();
-  if (!code) return { ok: false, error: "Thiếu mã đơn hàng." };
-
-  try {
-    const resp = await fetch(`${base}/api/orders/status?code=${encodeURIComponent(code)}`);
-    const data = await resp.json().catch(() => null);
-    if (!resp.ok || !data || !data.ok) {
-      return { ok: false, error: (data && data.error) || `Lỗi kiểm tra đơn (HTTP ${resp.status}).` };
-    }
-    return data;
-  } catch (err) {
-    return { ok: false, error: `Lỗi kết nối máy chủ VietQR: ${err.message || err}` };
-  }
-}
-
-async function refreshProLicenseIfNeeded() {
-  try {
-    const stored = await chrome.storage.local.get(["proLicense"]);
-    const lic = stored.proLicense;
-    if (!lic || !lic.active || !lic.key) return;
-    const ageMs = Date.now() - (Number(lic.verifiedAt) || 0);
-    if (ageMs < 24 * 60 * 60 * 1000) return;
-
-    const res = await verifyProLicenseKey(lic.key, { incrementUses: false });
-    if (!res.ok && res.invalid) {
-      await chrome.storage.local.set({
-        proLicense: null,
-        bilingual: false,
-        dubbingEnabled: false,
-        prefetchMode: "1m",
-      });
-    }
-  } catch (_e) {}
-}
-
-function resolveProfileConfig(profile) {
-  const norm = normalizeProfile(profile);
-  const preset = PROVIDERS[norm.provider] || PROVIDERS.gemini;
-  const baseUrl = norm.provider === "custom" ? norm.customBaseUrl : preset.baseUrl;
-  return {
-    id: norm.id,
-    provider: norm.provider,
-    apiKey: norm.apiKey,
-    baseUrl,
-    model: norm.model || preset.defaultModel,
-    protocol: preset.protocol,
-  };
-}
-
-function extractJsonArray(rawText) {
-  let text = String(rawText || "").trim();
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  if (fence) text = fence[1].trim();
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch (_e) {
-    const bracket = text.match(/\[[\s\S]*\]/);
-    if (!bracket) throw new Error("Phản hồi không chứa mảng JSON hợp lệ.");
-    parsed = JSON.parse(bracket[0]);
-  }
-  if (parsed && !Array.isArray(parsed) && Array.isArray(parsed.items)) {
-    parsed = parsed.items;
-  }
-  if (!Array.isArray(parsed)) throw new Error("Phản hồi không phải mảng JSON.");
-  return parsed;
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function arrayBufferToBase64(buf) {
-  const bytes = new Uint8Array(buf);
-  let bin = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
-  }
-  return btoa(bin);
-}
-
-function base64ToUint8Array(b64) {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
-  return bytes;
-}
-
-// --- 1. Gọi LLM API dịch trực tiếp từ Chrome ---
-
-const GEMINI_FALLBACK_MODELS = [
-  "gemini-2.5-flash-lite",
-  "gemini-3.1-flash-lite",
-  "gemini-2.5-flash",
-  "gemini-3-flash-preview",
-];
 
 async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTokens, modelOverride }) {
   const activeModel = modelOverride || resolved.model;
@@ -879,20 +391,20 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
         maxTokens,
       });
       if (res.ok) {
-        profileCooldownUntil.delete(profile.id);
+        clearProfileCooldown(profile.id);
         return { ...res, provider: profile.provider, profileId: profile.id };
       }
 
       lastError = res;
       if (res.status === 429) {
-        profileCooldownUntil.set(profile.id,Date.now()+res.retryAfterMs);
+        setProfileCooldown(profile.id,Date.now()+res.retryAfterMs);
         break;
       }
 
       // Nếu là lỗi quá tải / giới hạn tốc độ / timeout -> đặt cooldown 45s và tự chuyển sang API kế tiếp
       if (res.retryable && res.status !== 429) {
         if (hasMultiple) {
-          profileCooldownUntil.set(profile.id, Date.now() + 45000);
+          setProfileCooldown(profile.id, Date.now() + 45000);
           break;
         }
         // Chỉ có 1 API và là Gemini bị 503 -> thử chuyển sang model Gemini khác đang rảnh
@@ -906,7 +418,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
               modelOverride: altModel,
             });
             if (altRes.status === 429) {
-              profileCooldownUntil.set(profile.id, Date.now()+altRes.retryAfterMs);
+              setProfileCooldown(profile.id, Date.now()+altRes.retryAfterMs);
               return altRes;
             }
             if (altRes.ok) return { ...altRes, provider: profile.provider, profileId: profile.id };
@@ -918,7 +430,7 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
       } else {
         // Lỗi 401/403/404 của riêng profile này -> tạm nghỉ 120s và thử sang API dự phòng khác nếu có
         if (hasMultiple) {
-          profileCooldownUntil.set(profile.id, Date.now() + 120000);
+          setProfileCooldown(profile.id, Date.now() + 120000);
           break;
         }
         return res;
@@ -938,12 +450,12 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
         modelOverride: altModel,
       });
       if (altRes.status === 429) {
-        profileCooldownUntil.set(profile.id, Date.now()+altRes.retryAfterMs);
+        setProfileCooldown(profile.id, Date.now()+altRes.retryAfterMs);
         lastError = altRes;
         break;
       }
       if (altRes.ok) {
-        profileCooldownUntil.delete(profile.id);
+        clearProfileCooldown(profile.id);
         return { ...altRes, provider: profile.provider, profileId: profile.id };
       }
     }
@@ -952,8 +464,6 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
   if (earliest() > Date.now() && (lastError?.status === 429 || activeProfiles.some(p=>p.provider==="groq" && limits.chat>Date.now()))) return rateError(earliest());
   return lastError || { ok: false, status: 503, error: "Tất cả API dịch đều đang quá tải." };
 }
-
-const PROMPT_VERSION = "v2";
 
 async function computeGlossaryHash(glossary, translationStyle = "auto") {
   const normalized = Array.from(
@@ -1163,195 +673,6 @@ async function handleTranslate(payload) {
   };
 }
 
-// --- 2. Gọi máy chủ cục bộ 127.0.0.1 (chỉ dùng cho Lồng tiếng VieNeu-TTS & Whisper) ---
-
-const NATIVE_HOST_NAME = "com.subvideo.voice";
-
-function tryNativeEnsureRunning() {
-  return new Promise((resolve) => {
-    if (!chrome.runtime || typeof chrome.runtime.sendNativeMessage !== "function") {
-      resolve({ ok: false });
-      return;
-    }
-    try {
-      chrome.runtime.sendNativeMessage(NATIVE_HOST_NAME, { cmd: "ensure_running" }, (resp) => {
-        if (chrome.runtime.lastError || !resp || !resp.ok) {
-          resolve({ ok: false });
-          return;
-        }
-        resolve({
-          ok: true,
-          port: Number(resp.port) || 18765,
-          token: String(resp.token || "").trim(),
-          started: Boolean(resp.started),
-        });
-      });
-    } catch (_e) {
-      resolve({ ok: false });
-    }
-  });
-}
-
-async function tryAutoPairLocal(port) {
-  try {
-    const resp = await fetch(`http://127.0.0.1:${port}/pair`, {
-      method: "POST",
-      mode: "cors",
-      headers: {
-        "X-SubVideo-Extension-Id": chrome.runtime.id,
-      },
-    });
-    if (!resp.ok) {
-      let errMsg = "";
-      try {
-        const j = await resp.json();
-        if (j && j.error) errMsg = j.error;
-      } catch (_e) {}
-      return { ok: false, reachable: true, status: resp.status, error: errMsg };
-    }
-    const data = await resp.json();
-    if (data && data.ok && data.token) {
-      return { ok: true, reachable: true, token: String(data.token).trim(), port: Number(data.port) || port };
-    }
-    return { ok: false, reachable: true };
-  } catch (_e) {
-    return { ok: false, reachable: false };
-  }
-}
-
-async function autoConnectLocalServer(cfg, { forceWake = false } = {}) {
-  let port = cfg.serverPort || 18765;
-  let token = cfg.serverToken || "";
-
-  // 1. Nếu chưa cần đánh thức (chỉ thiếu/sai token), thử bắt tay nhanh với máy chủ đang chạy
-  if (!forceWake) {
-    const paired = await tryAutoPairLocal(port);
-    if (paired.ok && paired.token) {
-      token = paired.token;
-      port = paired.port || port;
-      await chrome.storage.local.set({ serverToken: token, serverPort: port });
-      return { ok: true, port, token };
-    }
-    if (paired.reachable) {
-      return { ok: false, error: paired.error || "" };
-    }
-  }
-
-  // 2. Máy chủ chưa chạy hoặc cần đánh thức -> gọi Native Messaging để tự bật ẩn & lấy token
-  const native = await tryNativeEnsureRunning();
-  if (native.ok && native.token) {
-    port = native.port || port;
-    token = native.token;
-    await chrome.storage.local.set({ serverToken: token, serverPort: port });
-    return { ok: true, port, token };
-  }
-
-  return { ok: false };
-}
-
-async function callLocalServer(
-  path,
-  { method = "GET", jsonBody = null, binaryBody = null, expectBinary = false, _retried = false } = {}
-) {
-  let cfg = await getSettings();
-
-  if (!cfg.serverToken) {
-    const connected = await autoConnectLocalServer(cfg, { forceWake: false });
-    if (connected.ok) {
-      cfg = { ...cfg, serverPort: connected.port, serverToken: connected.token };
-    } else if (connected.error) {
-      return { ok: false, status: 403, error: connected.error, needsManualToken: true };
-    } else {
-      return {
-        ok: false,
-        status: 0,
-        error: `Máy chủ giọng đọc (127.0.0.1:${cfg.serverPort}) chưa chạy. Nhấp đúp run_server_hidden.vbs hoặc chạy connect_chrome.bat 1 lần để tự bật.`,
-      };
-    }
-  }
-
-  const baseUrl = `http://127.0.0.1:${cfg.serverPort}`;
-  const headers = {
-    "X-SubVideo-Token": cfg.serverToken,
-    "X-SubVideo-Extension-Id": chrome.runtime.id,
-  };
-  let body;
-  if (jsonBody !== null) {
-    headers["Content-Type"] = "application/json";
-    body = JSON.stringify(jsonBody);
-  } else if (binaryBody !== null) {
-    headers["Content-Type"] = "audio/wav";
-    body = binaryBody;
-  }
-
-  let resp;
-  try {
-    resp = await fetch(`${baseUrl}${path}`, {
-      method,
-      mode: "cors",
-      headers,
-      body,
-    });
-  } catch (_err) {
-    if (!_retried) {
-      const woken = await autoConnectLocalServer(cfg, { forceWake: true });
-      if (woken.ok) {
-        return callLocalServer(path, { method, jsonBody, binaryBody, expectBinary, _retried: true });
-      }
-    }
-    return {
-      ok: false,
-      status: 0,
-      error: `Máy chủ giọng đọc (127.0.0.1:${cfg.serverPort}) chưa chạy. Nhấp đúp run_server_hidden.vbs hoặc chạy connect_chrome.bat 1 lần để tự bật.`,
-    };
-  }
-
-  // Nếu token cũ bị lệch (ví dụ vừa dời thư mục hoặc đổi máy), tự ghép nối lại 1 lần
-  if (resp.status === 401 && !_retried) {
-    const refreshed = await autoConnectLocalServer(cfg, { forceWake: false });
-    if (refreshed.ok) {
-      return callLocalServer(path, { method, jsonBody, binaryBody, expectBinary, _retried: true });
-    }
-  }
-
-  if (!resp.ok) {
-    let errMsg = `Máy chủ cục bộ báo lỗi HTTP ${resp.status}.`;
-    try {
-      const j = await resp.json();
-      if (j && j.error) errMsg = j.error;
-    } catch (_e) {}
-    return { ok: false, status: resp.status, error: errMsg, needsManualToken: resp.status === 401 || resp.status === 403 };
-  }
-
-  if (expectBinary) {
-    const buf = await resp.arrayBuffer();
-    let decodedVoice = resp.headers.get("X-SubVideo-Voice") || "";
-    try {
-      decodedVoice = decodeURIComponent(decodedVoice);
-    } catch (_e) {}
-    return {
-      ok: true,
-      status: resp.status,
-      wavBase64: arrayBufferToBase64(buf),
-      durationMs: Number(resp.headers.get("X-SubVideo-Duration-Ms")) || 0,
-      cached: resp.headers.get("X-SubVideo-Cached") === "1",
-      voice: decodedVoice,
-    };
-  }
-
-  try {
-    const data = await resp.json();
-    return { ok: true, status: resp.status, data };
-  } catch (_e) {
-    return { ok: false, status: 502, error: "Phản hồi từ máy chủ cục bộ không hợp lệ." };
-  }
-}
-
-// --- 3. Tiêm script cho trang web khác (Mốc 3.1) & Quản lý Whisper (Mốc 3.2) ---
-
-const PRO_REQUIRED_ERROR =
-  "Tính năng này dành cho SubVideo Pro ($2.99 trọn đời). Mở popup tiện ích để nâng cấp hoặc nhập License Key.";
-
 async function injectGenericIntoTab(tab) {
   if (!tab || !tab.id || !tab.url) {
     return { ok: false, error: "Không xác định được tab hiện tại." };
@@ -1375,7 +696,7 @@ async function injectGenericIntoTab(tab) {
   const target = { tabId: tab.id, documentIds: [frame.documentId] };
   await chrome.scripting.insertCSS({ target, files: ["src/styles.css"] });
   await chrome.scripting.executeScript({ target, files: [
-    "src/i18n.js", "src/subtitle_merger.js", "src/audio_sync.js",
+    "src/i18n.js", "src/shared.js", "src/subtitle_merger.js", "src/audio_sync.js",
     "src/overlay.js", "src/timing.js", "src/generic_video.js"
   ] });
   return frame;
@@ -1453,7 +774,9 @@ async function stopWhisper() {
   sessionId++;
   if (retryTimer) clearTimeout(retryTimer);
   if (chatTimer) clearTimeout(chatTimer);
-  retryTimer = chatTimer = null;
+  retryTimer = chatTimer = pendingChatRetry = null;
+  clearAlarmBackup(ALARM_ASR_RETRY);
+  clearAlarmBackup(ALARM_CHAT_RETRY);
   liveCache.clear();
   const prevTab = whisperTabId;
   whisperTabId = null;
@@ -1594,68 +917,6 @@ let pendingAsrChunk = null;
 let liveSeqCounter = 0;
 let lastDisplayedLiveSeq = 0;
 
-const WHISPER_HALLUCINATION_PATTERNS = [
-  /^[\s.,!?…\-–—~*♪♫()[\]{}]+$/,
-  /^(thank you|thanks)( very much| so much)?( for watching| for listening| for joining)?[.!?\s]*$/i,
-  /^(subtitles?|captions?|translated|transcribed)\s+(by|courtesy of)\b/i,
-  /\bamara\.org\b/i,
-  /^(please\s+)?(like(\s+and)?\s+)?subscribe[.!?\s]*$/i,
-  /^(you|bye|bye-bye|okay|ok|oh|uh|um|hmm|huh|music|applause|laughter)[.!?\s]*$/i,
-  /^(\[|\().*(music|applause|laughter|silence|inaudible|nhạc|vỗ tay).*(\]|\))$/i,
-  /^(cảm ơn (các bạn |mọi người )?(đã xem|đã theo dõi|đã lắng nghe)|hãy đăng ký kênh|phụ đề bởi)[.!?\s]*$/i,
-  /^(ご視聴ありがとうございました|チャンネル登録お願いします|字幕|お疲れ様でした)[。！？.\s]*$/,
-  /^(시청해\s*주셔서\s*감사합니다|구독과\s*좋아요|자막)[.!?\s]*$/,
-  /^(感谢观看|谢谢观看|请订阅|字幕)[。！？.\s]*$/,
-];
-
-function findGroqApiKey(cfg) {
-  const list = Array.isArray(cfg && cfg.apiProfiles) ? cfg.apiProfiles : [];
-  for (const p of list) {
-    const k = String((p && p.apiKey) || "").trim();
-    if (!k) continue;
-    if (p.provider === "groq" || k.startsWith("gsk_")) return k;
-  }
-  return "";
-}
-
-function isWhisperHallucination(rawText, segments) {
-  const text = String(rawText || "").trim();
-  if (!text || text.length < 2) return true;
-
-  // Nếu mọi segment từ Whisper verbose_json đều báo không có tiếng người
-  if (Array.isArray(segments) && segments.length > 0) {
-    const avgNoSpeech =
-      segments.reduce((acc, s) => acc + Number((s && s.no_speech_prob) || 0), 0) / segments.length;
-    if (avgNoSpeech >= 0.78) return true;
-  }
-
-  for (const re of WHISPER_HALLUCINATION_PATTERNS) {
-    if (re.test(text)) return true;
-  }
-
-  // Lọc câu lặp vô nghĩa kiểu "a a a a a" hoặc "Thank you. Thank you. Thank you."
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length >= 4 && new Set(words).size === 1) return true;
-
-  return false;
-}
-
-function normalizeWhisperLangCode(rawLang) {
-  const s = String(rawLang || "").trim().toLowerCase();
-  const map = {
-    vietnamese: "vi",
-    english: "en",
-    japanese: "ja",
-    korean: "ko",
-    chinese: "zh",
-    french: "fr",
-    german: "de",
-    spanish: "es",
-    thai: "th",
-  };
-  return map[s] || s;
-}
-
 async function transcribeWithGroq(groqKey, wavBytes, webm = false) {
   const form = new FormData();
   const blob = new Blob([wavBytes], { type: webm ? "audio/webm" : "audio/wav" });
@@ -1695,7 +956,7 @@ async function transcribeWithGroq(groqKey, wavBytes, webm = false) {
 
 function buildLiveStreamSystemPrompt(targetLang, cfg) {
   const langInfo = TARGET_LANGUAGES[targetLang] || TARGET_LANGUAGES.vi;
-  const langName = langInfo.promptName || "Vietnamese";
+  const langName = langInfo.promptName || langInfo.name || "Vietnamese";
   const styleHint =
     targetLang === "vi"
       ? "Translate naturally into fluent spoken Vietnamese with context-appropriate pronouns (avoid robotic 'bạn/tôi' unless formal). "
@@ -1778,6 +1039,7 @@ async function streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cf
             lastPushTs = now;
             await sendLive(tabId, {
                 type: "SUBVIDEO_LIVE_CAPTION",
+                seq,
                 source: text,
                 vi: accumulated.trim(),
                 streaming: true,
@@ -1809,6 +1071,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
       if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
       await sendLive(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
+        seq,
         source: text,
         vi: text,
         streaming: false,
@@ -1823,12 +1086,13 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     // A seek invalidates older responses.
     const cacheKey = JSON.stringify([lang,targetLang,cfg.translationStyle,cfg.glossary,text.trim()]);
     if (liveCache.has(cacheKey)) {
-      await sendLive(tabId,{type:"SUBVIDEO_LIVE_CAPTION",source:text,vi:liveCache.get(cacheKey),final:true});
+      await sendLive(tabId,{type:"SUBVIDEO_LIVE_CAPTION",seq,source:text,vi:liveCache.get(cacheKey),final:true});
       return;
     }
     // Hiển thị ngay câu gốc lên màn hình trong lúc chờ stream bản dịch
     await sendLive(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
+        seq,
         source: text,
         vi: "",
         streaming: true,
@@ -1848,6 +1112,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
         if (whisperContext.length > 8) whisperContext = whisperContext.slice(-8);
         await sendLive(tabId, {
           type: "SUBVIDEO_LIVE_CAPTION",
+          seq,
           source: text,
           vi: streamRes.text,
           streaming: false,
@@ -1872,17 +1137,23 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
     if (seq < lastDisplayedLiveSeq) return;
     if (!trRes.ok && trRes.status === 429 && seq === lastDisplayedLiveSeq) {
       const session = sessionId;
+      const delayMs = Math.min(trRes.retryAfterMs || 60000, 2147483000);
       if (chatTimer) clearTimeout(chatTimer);
+      pendingChatRetry = { session, tabId, seq, text, lang };
+      scheduleAlarmBackup(ALARM_CHAT_RETRY, delayMs);
       chatTimer = setTimeout(() => {
         chatTimer = null;
+        pendingChatRetry = null;
+        clearAlarmBackup(ALARM_CHAT_RETRY);
         if (session === sessionId && seq === lastDisplayedLiveSeq) void translateAndDisplayLive(tabId,seq,text,lang);
-      },Math.min(trRes.retryAfterMs || 60000,2147483000));
+      }, delayMs);
       await liveStatus(tabId,{info:trRes.error});
       return;
     }
     if (!trRes.ok) {
       await sendLive(tabId, {
         type: "SUBVIDEO_LIVE_CAPTION",
+        seq,
         error: trRes.error || "Lỗi dịch phụ đề Whisper.",
       });
       return;
@@ -1898,6 +1169,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
 
     await sendLive(tabId, {
       type: "SUBVIDEO_LIVE_CAPTION",
+      seq,
       source: text,
       vi,
       streaming: false,
@@ -1955,7 +1227,9 @@ function resetClock(epoch) {
   lastDisplayedLiveSeq = ++liveSeqCounter;
   if (retryTimer) clearTimeout(retryTimer);
   if (chatTimer) clearTimeout(chatTimer);
-  retryTimer = chatTimer = pendingAsrChunk = null;
+  retryTimer = chatTimer = pendingAsrChunk = pendingChatRetry = null;
+  clearAlarmBackup(ALARM_ASR_RETRY);
+  clearAlarmBackup(ALARM_CHAT_RETRY);
   asrBusy = false;
   whisperContext = [];
   void chrome.runtime.sendMessage({target:"offscreen",type:"SV_CLEAR_AUDIO",epoch}).catch(()=>{});
@@ -1988,10 +1262,13 @@ async function handleAsrChunk(tabId, wavBase64, timing = null) {
       const wait = Math.max(limits.asr, nextAsr) - Date.now();
       if (wait>0) {
         if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
+        const delayMs = Math.min(wait, 2147483000);
+        scheduleAlarmBackup(ALARM_ASR_RETRY, delayMs);
         retryTimer = setTimeout(() => {
           retryTimer = null;
+          clearAlarmBackup(ALARM_ASR_RETRY);
           if (session === sessionId) drainAudio();
-        }, Math.min(wait, 2147483000));
+        }, delayMs);
         if (limits.asr>Date.now()) void liveStatus(tabId,{info:rateError(limits.asr).error});
         return;
       }
@@ -2148,7 +1425,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             .map((p, idx) => normalizeProfile(p, idx))
             .filter((p, idx) => p.apiKey || idx === 0);
           next.apiProfiles = cleaned;
-          profileCooldownUntil.clear();
+          clearProfileCooldown();
           const primary = cleaned.find((p) => p.apiKey) || cleaned[0];
           if (primary) {
             next.provider = primary.provider;
@@ -2185,6 +1462,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           next.prefetchMode = isPro ? msg.prefetchMode : "1m";
         }
         if (typeof msg.enabled === "boolean") next.enabled = msg.enabled;
+        if (typeof msg.autoListen === "boolean") next.autoListen = msg.autoListen;
         if (typeof msg.dubbingEnabled === "boolean") {
           next.dubbingEnabled = isPro ? msg.dubbingEnabled : false;
         }

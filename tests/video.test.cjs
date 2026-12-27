@@ -20,6 +20,12 @@ function worker(extra={}) {
   const ctx = vm.createContext({ URL, AbortSignal, chrome:{
     tabs:{onRemoved:event,onUpdated:event}, runtime:{onMessage:event}
   }, ...extra });
+  ctx.importScripts = (...paths) => {
+    for (const p of paths) {
+      const code = require("node:fs").readFileSync(__dirname + "/../extension/src/" + p, "utf8");
+      vm.runInContext(code, ctx);
+    }
+  };
   vm.runInContext(read("background"),ctx);
   return ctx;
 }

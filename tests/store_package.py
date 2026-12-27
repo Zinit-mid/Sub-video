@@ -19,8 +19,10 @@ with TemporaryDirectory() as tmp:
         manifest = json.loads(z.read("manifest.json"))
         assert manifest["version"] == version and manifest["manifest_version"] == 3
         files = [manifest["background"]["service_worker"], manifest["action"]["default_popup"],
-                 *manifest["icons"].values(),"src/generic_video.js","src/video_probe.js",
-                 "offscreen/offscreen.html","offscreen/pcm_worklet.js","src/timing.js"]
+                 *manifest["icons"].values(),"src/shared.js","src/generic_video.js","src/video_probe.js",
+                 "src/bg/constants.js","src/bg/cache.js","src/bg/license.js","src/bg/local_server.js",
+                 "offscreen/offscreen.html","offscreen/pcm_worklet.js","src/timing.js",
+                 "_locales/vi/messages.json","_locales/en/messages.json"]
         for script in manifest["content_scripts"]:
             files.extend(script["js"] + script.get("css", []))
         for entry in files:
