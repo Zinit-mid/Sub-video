@@ -193,3 +193,158 @@ test("i18n covers all 9 languages for new disclosure and stats keys", () => {
     }
   }
 });
+
+test("Local AI (custom) works with blank API key and takes over on Groq 429", async () => {
+  const seen = [];
+  const ctx = loadWorker({
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    Headers,
+    Response,
+    fetch: async (url, init) => {
+      seen.push({ url, auth: init.headers.Authorization || null });
+      if (url.includes("groq.com")) {
+        return { ok: false, status: 429, headers: new Headers({ "Retry-After": "12" }) };
+      }
+      return new Response(JSON.stringify({ choices: [{ message: { content: '[{"id":1,"vi":"Xin chào"}]' } }] }));
+    },
+  });
+
+  const cfg = {
+    isPro: true,
+    apiProfiles: [
+      { id: "g1", provider: "groq", apiKey: "gsk_primary", model: "openai/gpt-oss-20b" },
+      { id: "loc1", provider: "custom", apiKey: "", customBaseUrl: "http://127.0.0.1:11434/v1", model: "qwen3-vl:8b-instruct" },
+    ],
+  };
+
+  assert.equal(ctx.isProfileConfigured(cfg.apiProfiles[1]), true);
+  const res = await ctx.callLlmRaw(cfg, { systemPrompt: "test", userContent: "hi" });
+  assert.equal(res.ok, true);
+  assert.equal(res.provider, "custom");
+  assert.equal(res.profileId, "loc1");
+  assert.equal(seen.length, 2);
+  assert.equal(seen[1].url, "http://127.0.0.1:11434/v1/chat/completions");
+  assert.equal(seen[1].auth, null);
+});
+
+test("Multiple Groq keys have isolated cooldowns and fallback error is not masked by 429", async () => {
+  let groqCalls = [];
+  const ctx = loadWorker({
+    AbortController,
+    setTimeout,
+    clearTimeout,
+    Headers,
+    Response,
+    fetch: async (url, init) => {
+      const auth = init.headers.Authorization || "";
+      groqCalls.push({ url, auth });
+      if (auth.includes("gsk_one")) {
+        return { ok: false, status: 429, headers: new Headers({ "Retry-After": "20" }) };
+      }
+      if (auth.includes("gsk_two")) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: "ok-from-key-2" } }] }));
+      }
+      throw new Error("ECONNREFUSED");
+    },
+  });
+
+  const cfgTwoGroq = {
+    isPro: true,
+    apiProfiles: [
+      { id: "g1", provider: "groq", apiKey: "gsk_one", model: "openai/gpt-oss-20b" },
+      { id: "g2", provider: "groq", apiKey: "gsk_two", model: "openai/gpt-oss-20b" },
+    ],
+  };
+  const r1 = await ctx.callLlmRaw(cfgTwoGroq, { systemPrompt: "s", userContent: "u" });
+  assert.equal(r1.ok, true);
+  assert.equal(r1.profileId, "g2");
+  assert.equal(groqCalls.length, 2);
+
+  // When primary hits 429 and Local AI fails to connect, surface the real Local AI error instead of 429
+  const cfgFailLocal = {
+    isPro: true,
+    apiProfiles: [
+      { id: "g1", provider: "groq", apiKey: "gsk_one", model: "openai/gpt-oss-20b" },
+      { id: "loc", provider: "custom", apiKey: "", customBaseUrl: "http://127.0.0.1:11434/v1", model: "qwen3-vl:8b-instruct" },
+    ],
+  };
+  ctx.clearProfileCooldown();
+  const r2 = await ctx.callLlmRaw(cfgFailLocal, { systemPrompt: "s", userContent: "u" });
+  assert.equal(r2.ok, false);
+  assert.match(r2.error, /Local AI|OLLAMA_ORIGINS/);
+});
+
+test("translateAndDisplayLive respects Local AI at #1 instead of forcing Groq chat first", async () => {
+  let groqStreamCalled = 0;
+  let fallbackTranslateCalled = 0;
+  const ctx = loadWorker();
+  vm.runInContext("whisperTabId = 7; liveDocument = 'doc';", ctx);
+  ctx.chrome.tabs.sendMessage = async () => ({ shown: true });
+  ctx.getSettings = async () => ({
+    isPro: true,
+    targetLang: "vi",
+    apiProfiles: [
+      { id: "loc1", provider: "custom", apiKey: "", customBaseUrl: "http://127.0.0.1:11434/v1", model: "qwen3-vl:8b-instruct" },
+      { id: "g1", provider: "groq", apiKey: "gsk_backup", model: "openai/gpt-oss-20b" },
+    ],
+  });
+  ctx.streamTranslateWithGroq = async () => {
+    groqStreamCalled++;
+    return { ok: true, text: "From Groq" };
+  };
+  ctx.handleTranslate = async () => {
+    fallbackTranslateCalled++;
+    return { ok: true, data: { items: [{ id: 1, key: "live_1", vi: "Từ Local AI" }] } };
+  };
+
+  await ctx.translateAndDisplayLive(7, 1, "Good morning", "en");
+  assert.equal(groqStreamCalled, 0, "Should not bypass #1 Local AI with Groq chat");
+  assert.equal(fallbackTranslateCalled, 1);
+});
+
+test("Whisper ASR rotates to 2nd Groq key on 429 and falls back to Local Whisper when all Groq keys hit 429", async () => {
+  const usedKeys = [];
+  let localAsrCalls = 0;
+  const ctx = loadWorker({ atob, Headers, setTimeout, clearTimeout });
+  vm.runInContext("whisperTabId = 12; liveDocument = 'doc'; whisperAsrMode = 'groq';", ctx);
+  ctx.chrome.tabs.sendMessage = async () => ({ ok: true, shown: true });
+  ctx.translateAndDisplayLive = async () => {};
+  ctx.getSettings = async () => ({
+    isPro: true,
+    apiProfiles: [
+      { id: "g1", provider: "groq", apiKey: "gsk_first" },
+      { id: "g2", provider: "groq", apiKey: "gsk_second" },
+    ],
+  });
+  ctx.transcribeWithGroq = async (key) => {
+    usedKeys.push(key);
+    if (key === "gsk_first") {
+      ctx.noteGroq("asr", { status: 429, headers: new Headers({ "Retry-After": "15" }) }, key);
+      return { ok: false, status: 429 };
+    }
+    return { ok: true, text: "Hello from second key", language: "en", segments: [] };
+  };
+
+  await ctx.handleAsrChunk(12, "AQ==");
+  assert.deepEqual(usedKeys, ["gsk_first", "gsk_second"]);
+
+  // Now simulate BOTH keys hitting 429 and verify automatic fallback to Local Whisper
+  ctx.transcribeWithGroq = async (key) => {
+    ctx.noteGroq("asr", { status: 429, headers: new Headers({ "Retry-After": "15" }) }, key);
+    return { ok: false, status: 429 };
+  };
+  ctx.callLocalServer = async (path) => {
+    if (path === "/health") return { ok: true, data: { whisper: { installed: true } } };
+    if (path.startsWith("/asr")) {
+      localAsrCalls++;
+      return { ok: true, data: { text: "Transcribed locally", language: "en" } };
+    }
+    return { ok: false };
+  };
+  vm.runInContext("nextAsr = 0; localWhisperAvailCache = { checkedAt: 0, ready: false };", ctx);
+  await ctx.handleAsrChunk(12, "Ag==");
+  assert.equal(localAsrCalls, 1);
+});
+

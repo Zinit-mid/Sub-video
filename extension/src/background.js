@@ -46,8 +46,10 @@ let asrBusy = false;
 // Lưu thời điểm tạm nghỉ (cooldown) theo từng profile khi gặp 429/503 quá tải
 const profileCooldownUntil = new Map();
 const limits = {asr:0, chat:0};
+const groqKeyLimits = { asr: new Map(), chat: new Map() };
 const quota = {};
 const liveCache = new Map();
+let localWhisperAvailCache = { checkedAt: 0, ready: false };
 let clockEpoch = 0, aheadUntil = 0;
 let sessionId = 0, nextAsr = 0, retryTimer, chatTimer;
 let pendingChatRetry = null;
@@ -65,8 +67,16 @@ function setProfileCooldown(id, until) {
   saveProfileCooldowns();
 }
 function clearProfileCooldown(id) {
-  if (id === undefined) profileCooldownUntil.clear();
-  else profileCooldownUntil.delete(id);
+  if (id === undefined) {
+    profileCooldownUntil.clear();
+    groqKeyLimits.chat.clear();
+    groqKeyLimits.asr.clear();
+    limits.chat = 0;
+    limits.asr = 0;
+    void chrome.storage?.session?.set({ svRateLimits: { ...limits } }).catch(() => {});
+  } else {
+    profileCooldownUntil.delete(id);
+  }
   saveProfileCooldowns();
 }
 
@@ -118,7 +128,7 @@ function retryDelay(resp) {
   const delay = /^\d+(\.\d+)?$/.test(raw) ? Number(raw)*1000 : Date.parse(raw)-Date.now();
   return Number.isFinite(delay) && delay>0 ? Math.max(1000,Math.ceil(delay)) : 60000;
 }
-function noteGroq(kind, resp) {
+function noteGroq(kind, resp, apiKey = "") {
   const left = resp.headers?.get("x-ratelimit-remaining-requests");
   if (left != null && /^\d+$/.test(left)) quota[kind] = Number(left);
   if (resp.status === 429 || left === "0") {
@@ -130,8 +140,13 @@ function noteGroq(kind, resp) {
         .reduce((sum,m)=>sum+Number(m[1])*scale[m[2]],0);
       if (Number.isFinite(resetMs)) delay = Math.max(delay,resetMs);
     }
-    limits[kind] = Math.max(limits[kind],Date.now()+delay);
-    void chrome.storage?.session?.set({svRateLimits:{...limits}}).catch(()=>{});
+    const until = Date.now() + delay;
+    if (apiKey) {
+      groqKeyLimits[kind].set(apiKey, Math.max(groqKeyLimits[kind].get(apiKey) || 0, until));
+    } else {
+      limits[kind] = Math.max(limits[kind], until);
+      void chrome.storage?.session?.set({svRateLimits:{...limits}}).catch(()=>{});
+    }
   }
 }
 function rateError(until) {
@@ -143,8 +158,17 @@ function rememberLive(key, value) {
   if (liveCache.size >= 128) liveCache.delete(liveCache.keys().next().value);
   liveCache.set(key,value);
 }
+function groqAsrAvailableAt(apiKey) {
+  const byKey = apiKey ? (groqKeyLimits.asr.get(apiKey) || 0) : 0;
+  const legacyGlobal = groqKeyLimits.asr.size === 0 ? limits.asr : 0;
+  return Math.max(byKey, legacyGlobal);
+}
 function availableAt(p) {
-  return Math.max(profileCooldownUntil.get(p.id)||0,p.provider==="groq" ? limits.chat : 0);
+  const byProfile = profileCooldownUntil.get(p.id) || 0;
+  if (p.provider !== "groq") return byProfile;
+  const byKey = p.apiKey ? (groqKeyLimits.chat.get(p.apiKey) || 0) : 0;
+  const legacyGlobal = groqKeyLimits.chat.size === 0 ? limits.chat : 0;
+  return Math.max(byProfile, byKey, legacyGlobal);
 }
 
 async function getSettings() {
@@ -161,7 +185,7 @@ async function getSettings() {
   let apiProfiles = [];
   if (Array.isArray(stored.apiProfiles) && stored.apiProfiles.length > 0) {
     apiProfiles = stored.apiProfiles.map((p, idx) => normalizeProfile(p, idx));
-  } else if (legacyApiKey) {
+  } else if (legacyApiKey || (provider === "custom" && legacyCustomUrl)) {
     apiProfiles = [
       normalizeProfile(
         {
@@ -183,7 +207,7 @@ async function getSettings() {
     ];
   }
 
-  const primary = apiProfiles.find((p) => p.apiKey) || apiProfiles[0];
+  const primary = apiProfiles.find((p) => isProfileConfigured(p)) || apiProfiles[0];
 
   const rawLic = stored.proLicense && typeof stored.proLicense === "object" ? stored.proLicense : null;
   const isPro = Boolean(rawLic && rawLic.active && rawLic.key);
@@ -256,8 +280,10 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
     url = cleanBase.endsWith("/chat/completions") ? cleanBase : `${cleanBase}/chat/completions`;
     headers = {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
     };
+    if (apiKey) {
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
     body = {
       model: activeModel,
       temperature: 0.2,
@@ -270,8 +296,10 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
   }
 
   let resp;
+  const localMode = isLocalEndpoint(url);
+  const timeoutMs = localMode ? 60000 : 28000;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 28000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     resp = await fetch(url, {
       method: "POST",
@@ -287,8 +315,10 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
       retryable: isTimeout,
       status: isTimeout ? 504 : 0,
       error: isTimeout
-        ? "API dịch phản hồi quá lâu (>28 giây)."
-        : "Không kết nối được tới API dịch. Kiểm tra kết nối Internet.",
+        ? `API dịch phản hồi quá lâu (>${Math.round(timeoutMs / 1000)} giây).`
+        : localMode
+          ? `Không kết nối được tới Local AI (${cleanBase}). Hãy kiểm tra Ollama đang chạy và đã bật OLLAMA_ORIGINS=*.`
+          : "Không kết nối được tới API dịch. Kiểm tra kết nối Internet.",
     };
   } finally {
     clearTimeout(timer);
@@ -310,7 +340,7 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
       error: `Model "${activeModel}" không tồn tại. Hãy đổi tên model trong popup.`,
     };
   }
-  if (resolved.provider === "groq") noteGroq("chat",resp);
+  if (resolved.provider === "groq") noteGroq("chat", resp, apiKey);
   if (resp.status === 429) {
     return rateError(Date.now()+retryDelay(resp));
 
@@ -356,13 +386,13 @@ async function callLlmOnce(resolved, apiKey, { systemPrompt, userContent, maxTok
 async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) {
   let activeProfiles = (cfg.apiProfiles || [])
     .map((p) => resolveProfileConfig(p))
-    .filter((p) => p.apiKey && p.baseUrl && p.model);
+    .filter((p) => isProfileConfigured(p));
 
   if (activeProfiles.length === 0) {
     return {
       ok: false,
       status: 0,
-      error: "Chưa nhập API key dịch trong popup tiện ích SubVideo.",
+      error: "Chưa nhập API key dịch (hoặc Base URL + model cho Local AI) trong popup tiện ích SubVideo.",
     };
   }
 
@@ -377,12 +407,15 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
   if (!ordered.length) return rateError(earliest());
 
   let lastError = null;
+  let rateLimitedCount = 0;
+  let nonRateError = null;
 
   for (const profile of ordered) {
     if (availableAt(profile)>Date.now()) continue;
     // Nếu có API dự phòng khác, chỉ thử nhanh 1 lần rồi chuyển ngay sang API khác khi bị 429/503; nếu chỉ có 1 API thì thử tối đa 3 lần
     const maxAttempts = hasMultiple ? 1 : 3;
     const backoffMs = [1500, 3500];
+    const isLocal = isLocalEndpoint(profile.baseUrl);
 
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const res = await callLlmOnce(profile, profile.apiKey, {
@@ -397,14 +430,17 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
 
       lastError = res;
       if (res.status === 429) {
+        rateLimitedCount += 1;
         setProfileCooldown(profile.id,Date.now()+res.retryAfterMs);
         break;
       }
 
-      // Nếu là lỗi quá tải / giới hạn tốc độ / timeout -> đặt cooldown 45s và tự chuyển sang API kế tiếp
+      nonRateError = { profile, res };
+
+      // Nếu là lỗi quá tải / giới hạn tốc độ / timeout -> đặt cooldown (15s với Local AI, 45s với Cloud) và tự chuyển sang API kế tiếp
       if (res.retryable && res.status !== 429) {
         if (hasMultiple) {
-          setProfileCooldown(profile.id, Date.now() + 45000);
+          setProfileCooldown(profile.id, Date.now() + (isLocal ? 15000 : 45000));
           break;
         }
         // Chỉ có 1 API và là Gemini bị 503 -> thử chuyển sang model Gemini khác đang rảnh
@@ -428,9 +464,9 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
           await sleep(backoffMs[attempt]);
         }
       } else {
-        // Lỗi 401/403/404 của riêng profile này -> tạm nghỉ 120s và thử sang API dự phòng khác nếu có
+        // Lỗi 401/403/404 hoặc không kết nối được của riêng profile này -> tạm nghỉ (15s với Local AI, 120s với Cloud) và thử sang API dự phòng khác nếu có
         if (hasMultiple) {
-          setProfileCooldown(profile.id, Date.now() + 120000);
+          setProfileCooldown(profile.id, Date.now() + (isLocal ? 15000 : 120000));
           break;
         }
         return res;
@@ -461,7 +497,17 @@ async function callLlmRaw(cfg, { systemPrompt, userContent, maxTokens = 4096 }) 
     }
   }
 
-  if (earliest() > Date.now() && (lastError?.status === 429 || activeProfiles.some(p=>p.provider==="groq" && limits.chat>Date.now()))) return rateError(earliest());
+  // Nếu API chính 429 và API dự phòng (VD: Local AI) bị lỗi thật (mất kết nối/sai model/timeout), báo rõ lỗi đó thay vì giấu sau thông báo 429
+  if (nonRateError && rateLimitedCount > 0) {
+    const label = PROVIDERS[nonRateError.profile.provider]?.label || nonRateError.profile.provider;
+    return {
+      ok: false,
+      status: nonRateError.res.status || 503,
+      error: `API chính đã đạt hạn mức; API dự phòng (${label}) lỗi: ${nonRateError.res.error}`,
+    };
+  }
+  if (nonRateError) return nonRateError.res;
+  if (earliest() > Date.now() && (lastError?.status === 429 || rateLimitedCount > 0)) return rateError(earliest());
   return lastError || { ok: false, status: 503, error: "Tất cả API dịch đều đang quá tải." };
 }
 
@@ -933,8 +979,8 @@ async function transcribeWithGroq(groqKey, wavBytes, webm = false) {
     signal: AbortSignal.timeout(25000),
   });
 
-  noteGroq("asr",res);
-  if (res.status === 429) return rateError(limits.asr);
+  noteGroq("asr", res, groqKey);
+  if (res.status === 429) return rateError(groqAsrAvailableAt(groqKey));
   if (!res.ok) {
     const errText = await res.text().catch(() => "");
     let detail = `Groq Whisper lỗi HTTP ${res.status}`;
@@ -996,7 +1042,7 @@ async function streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cf
     }),
   });
 
-  noteGroq("chat",res);
+  noteGroq("chat", res, groqKey);
   if (!res.ok || !res.body) {
     return { ok: false, status: res.status };
   }
@@ -1100,10 +1146,17 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
       })
       .catch(() => {});
 
-    // Ưu tiên dịch Streaming siêu tốc bằng Groq llama-3.1-8b-instant
-    const groqKey = findGroqApiKey(cfg);
-    if (groqKey && Date.now() >= limits.chat) {
-      const streamRes = await streamTranslateWithGroq(groqKey, tabId, seq, text, targetLang, cfg).catch(() => ({ok:false}));
+    // Tôn trọng đúng thứ tự ưu tiên API người dùng xếp (nếu #1 là Local AI/Gemini thì không ép gọi Groq trước)
+    let liveProfiles = (cfg.apiProfiles || [])
+      .map((p) => resolveProfileConfig(p))
+      .filter((p) => isProfileConfigured(p));
+    if (!cfg.isPro && liveProfiles.length > 1) {
+      liveProfiles = liveProfiles.slice(0, 1);
+    }
+    await limitsReady;
+    const firstAvailable = liveProfiles.find((p) => availableAt(p) <= Date.now());
+    if (firstAvailable && firstAvailable.provider === "groq" && firstAvailable.apiKey) {
+      const streamRes = await streamTranslateWithGroq(firstAvailable.apiKey, tabId, seq, text, targetLang, cfg).catch(() => ({ok:false}));
       if (seq < lastDisplayedLiveSeq || streamRes.aborted || !whisperTabId || tabId !== whisperTabId) return;
       if (streamRes.ok && streamRes.text) {
         if (seq < lastDisplayedLiveSeq) return;
@@ -1122,7 +1175,7 @@ async function translateAndDisplayLive(tabId, seq, text, lang) {
       }
     }
 
-    // Fallback sang bộ dịch đa API chuẩn nếu không có Groq key hoặc Groq chat tạm lỗi
+    // Dùng bộ dịch đa API chuẩn (tự động chuyển sang Local AI / API dự phòng khi API chính 429 hoặc lỗi)
     const trRes = await handleTranslate({
       video_id: "__live__",
       video_title: whisperTitle,
@@ -1235,6 +1288,35 @@ function resetClock(epoch) {
   void chrome.runtime.sendMessage({target:"offscreen",type:"SV_CLEAR_AUDIO",epoch}).catch(()=>{});
 }
 
+async function tryLocalWhisperFallback(bytes) {
+  try {
+    const now = Date.now();
+    if (now - localWhisperAvailCache.checkedAt > 30000) {
+      const health = await callLocalServer("/health");
+      const installed = Boolean(health && health.ok && health.data && health.data.whisper && health.data.whisper.installed);
+      localWhisperAvailCache = { checkedAt: now, ready: installed };
+    }
+    if (!localWhisperAvailCache.ready) return { ok: false };
+    const asrRes = await callLocalServer("/asr?language=auto", {
+      method: "POST",
+      binaryBody: bytes,
+    });
+    if (!asrRes || !asrRes.ok) {
+      localWhisperAvailCache = { checkedAt: Date.now(), ready: false };
+      return { ok: false };
+    }
+    return {
+      ok: true,
+      text: String((asrRes.data && asrRes.data.text) || "").trim(),
+      language: normalizeWhisperLangCode(asrRes.data && asrRes.data.language),
+      segments: Array.isArray(asrRes.data && asrRes.data.segments) ? asrRes.data.segments : [],
+    };
+  } catch (_e) {
+    localWhisperAvailCache = { checkedAt: Date.now(), ready: false };
+    return { ok: false };
+  }
+}
+
 async function handleAsrChunk(tabId, wavBase64, timing = null) {
   if (!whisperTabId || tabId !== whisperTabId) return;
   if (asrBusy || retryTimer) {
@@ -1248,7 +1330,7 @@ async function handleAsrChunk(tabId, wavBase64, timing = null) {
     void liveStatus(tabId, {info:"Đang nhận dạng giọng nói…"});
     const bytes = base64ToUint8Array(wavBase64);
     const cfg = await getSettings();
-    const groqKey = findGroqApiKey(cfg);
+    const groqKeys = findGroqApiKeys(cfg);
 
     let text = "";
     let lang = "";
@@ -1256,40 +1338,84 @@ async function handleAsrChunk(tabId, wavBase64, timing = null) {
 
     if (session !== sessionId) return;
     if (whisperAsrMode === "groq") {
-      if (!groqKey) throw Error("Hãy lưu lại khóa Groq để tiếp tục nghe.");
+      if (groqKeys.length === 0) throw Error("Hãy lưu lại khóa Groq để tiếp tục nghe.");
       await limitsReady;
       if (session !== sessionId) return;
-      const wait = Math.max(limits.asr, nextAsr) - Date.now();
-      if (wait>0) {
-        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
-        const delayMs = Math.min(wait, 2147483000);
-        scheduleAlarmBackup(ALARM_ASR_RETRY, delayMs);
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          clearAlarmBackup(ALARM_ASR_RETRY);
-          if (session === sessionId) drainAudio();
-        }, delayMs);
-        if (limits.asr>Date.now()) void liveStatus(tabId,{info:rateError(limits.asr).error});
-        return;
+
+      const now = Date.now();
+      const readyKeys = groqKeys.filter((k) => groqAsrAvailableAt(k) <= now);
+      const earliestAsr = Math.min(...groqKeys.map((k) => groqAsrAvailableAt(k)));
+      const wait = readyKeys.length > 0 ? nextAsr - now : Math.max(earliestAsr, nextAsr) - now;
+
+      if (wait > 0) {
+        // Nếu tất cả key Groq Whisper đều đang cooldown 429, thử chuyển sang Whisper cục bộ nếu đang chạy
+        if (readyKeys.length === 0 && earliestAsr > now) {
+          const localFallback = await tryLocalWhisperFallback(bytes);
+          if (!whisperTabId || tabId !== whisperTabId || session !== sessionId) return;
+          if (localFallback.ok) {
+            text = localFallback.text;
+            lang = localFallback.language;
+            segments = localFallback.segments;
+          }
+        }
+        if (!text) {
+          if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
+          const delayMs = Math.min(wait, 2147483000);
+          scheduleAlarmBackup(ALARM_ASR_RETRY, delayMs);
+          retryTimer = setTimeout(() => {
+            retryTimer = null;
+            clearAlarmBackup(ALARM_ASR_RETRY);
+            if (session === sessionId) drainAudio();
+          }, delayMs);
+          if (readyKeys.length === 0 && earliestAsr > now) {
+            void liveStatus(tabId,{info:rateError(earliestAsr).error});
+          }
+          return;
+        }
       }
-      nextAsr = Date.now()+4100;
-      const groqRes = await transcribeWithGroq(groqKey, bytes, !!timing);
-      if (!whisperTabId || tabId !== whisperTabId) return;
-      if (session !== sessionId) return;
-      if (groqRes.status === 429) {
-        if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
-        return;
+
+      if (!text) {
+        nextAsr = Date.now() + 4100;
+        let groqRes = null;
+        let allRateLimited = true;
+        for (const k of readyKeys) {
+          groqRes = await transcribeWithGroq(k, bytes, !!timing);
+          if (!whisperTabId || tabId !== whisperTabId || session !== sessionId) return;
+          if (groqRes.ok) {
+            allRateLimited = false;
+            break;
+          }
+          if (groqRes.status !== 429) {
+            allRateLimited = false;
+            break;
+          }
+        }
+
+        if (!groqRes || !groqRes.ok) {
+          if (allRateLimited) {
+            const localFallback = await tryLocalWhisperFallback(bytes);
+            if (!whisperTabId || tabId !== whisperTabId || session !== sessionId) return;
+            if (localFallback.ok) {
+              text = localFallback.text;
+              lang = localFallback.language;
+              segments = localFallback.segments;
+            } else {
+              if (!pendingAsrChunk) pendingAsrChunk = {tabId,wavBase64,timing};
+              return;
+            }
+          } else {
+            await sendLive(tabId, {
+              type: "SUBVIDEO_LIVE_CAPTION",
+              error: (groqRes && groqRes.error) || "Groq Whisper lỗi khi nhận dạng.",
+            });
+            return;
+          }
+        } else {
+          text = groqRes.text;
+          lang = groqRes.language;
+          segments = groqRes.segments;
+        }
       }
-      if (!groqRes.ok) {
-        await sendLive(tabId, {
-          type: "SUBVIDEO_LIVE_CAPTION",
-          error: groqRes.error || "Groq Whisper lỗi khi nhận dạng.",
-        });
-        return;
-      }
-      text = groqRes.text;
-      lang = groqRes.language;
-      segments = groqRes.segments;
     } else {
       const asrRes = await callLocalServer("/asr?language=auto", {
         method: "POST",
@@ -1423,10 +1549,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         if (Array.isArray(msg.apiProfiles)) {
           const cleaned = msg.apiProfiles
             .map((p, idx) => normalizeProfile(p, idx))
-            .filter((p, idx) => p.apiKey || idx === 0);
+            .filter((p, idx) => isProfileConfigured(p) || p.apiKey || (p.provider === "custom" && p.customBaseUrl) || idx === 0);
           next.apiProfiles = cleaned;
           clearProfileCooldown();
-          const primary = cleaned.find((p) => p.apiKey) || cleaned[0];
+          const primary = cleaned.find((p) => isProfileConfigured(p)) || cleaned[0];
           if (primary) {
             next.provider = primary.provider;
             next.apiKey = primary.apiKey;
@@ -1487,12 +1613,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const cfg = await getSettings();
         const active = (cfg.apiProfiles || [])
           .map((p) => resolveProfileConfig(p))
-          .filter((p) => p.apiKey);
+          .filter((p) => isProfileConfigured(p) || (p.provider === "custom" && p.baseUrl));
 
         if (active.length === 0) {
           sendResponse({
             ok: false,
-            error: "Chưa nhập API key nào.",
+            error: "Chưa nhập API key (hoặc Base URL + model Local AI) nào.",
             results: [],
           });
           return;
@@ -1532,11 +1658,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       case "SUBVIDEO_CHECK_READY": {
         const cfg = await getSettings();
-        const active = (cfg.apiProfiles || []).filter((p) => p.apiKey);
+        const active = (cfg.apiProfiles || []).filter((p) => isProfileConfigured(p));
         if (active.length === 0) {
           sendResponse({
             ok: false,
-            error: "Chưa nhập API key dịch trong popup SubVideo (bấm icon tiện ích trên Chrome).",
+            error: "Chưa nhập API key dịch (hoặc Local AI Base URL + model) trong popup SubVideo.",
           });
           return;
         }

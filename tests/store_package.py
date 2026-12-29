@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from playwright.sync_api import sync_playwright
 
-version = "0.5.0"
+version = "0.5.1"
 archive = Path(f"dist/subvideo-extension-v{version}.zip")
 with TemporaryDirectory() as tmp:
     root = Path(tmp) / "extension"

@@ -206,25 +206,54 @@ function normalizeProfile(raw, idx = 0) {
 function resolveProfileConfig(profile) {
   const norm = normalizeProfile(profile);
   const preset = PROVIDERS[norm.provider] || PROVIDERS.gemini;
-  const baseUrl = norm.provider === "custom" ? norm.customBaseUrl : preset.baseUrl;
+  const fallbackBase = typeof profile?.baseUrl === "string" ? profile.baseUrl.trim() : "";
+  const baseUrl = norm.provider === "custom" ? (norm.customBaseUrl || fallbackBase) : preset.baseUrl;
   return {
     id: norm.id,
     provider: norm.provider,
     apiKey: norm.apiKey,
     baseUrl,
+    customBaseUrl: norm.provider === "custom" ? baseUrl : norm.customBaseUrl,
     model: norm.model || preset.defaultModel,
     protocol: preset.protocol,
   };
 }
 
-function findGroqApiKey(cfg) {
+function isLocalEndpoint(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    return u.hostname === "127.0.0.1" || u.hostname === "localhost" || u.hostname === "::1";
+  } catch (_e) {
+    return false;
+  }
+}
+
+function isProfileConfigured(profile) {
+  if (!profile) return false;
+  const norm = resolveProfileConfig(profile);
+  if (!norm.baseUrl || !norm.model) return false;
+  // Local AI / Custom OpenAI-compatible (Ollama, LM Studio...) không bắt buộc API key
+  if (norm.provider === "custom") return true;
+  return Boolean(norm.apiKey);
+}
+
+function findGroqApiKeys(cfg) {
   const list = Array.isArray(cfg && cfg.apiProfiles) ? cfg.apiProfiles : [];
+  const seen = new Set();
+  const keys = [];
   for (const p of list) {
     const k = String((p && p.apiKey) || "").trim();
-    if (!k) continue;
-    if (p.provider === "groq" || k.startsWith("gsk_")) return k;
+    if (!k || seen.has(k)) continue;
+    if (p.provider === "groq" || k.startsWith("gsk_")) {
+      seen.add(k);
+      keys.push(k);
+    }
   }
-  return "";
+  return keys;
+}
+
+function findGroqApiKey(cfg) {
+  return findGroqApiKeys(cfg)[0] || "";
 }
 
 function isWhisperHallucination(rawText, segments) {

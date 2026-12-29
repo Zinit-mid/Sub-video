@@ -335,7 +335,11 @@ function renderProfiles() {
 
     const keyInp = document.createElement("input");
     keyInp.type = "password";
-    keyInp.placeholder = tr("profileKeyPlaceholder");
+    const keyPlaceholderFor = (prov) =>
+      prov === "custom"
+        ? "API key (có thể để trống nếu dùng Ollama / Local AI)"
+        : tr("profileKeyPlaceholder");
+    keyInp.placeholder = keyPlaceholderFor(sel.value);
     keyInp.autocomplete = "off";
     keyInp.value = prof.apiKey || "";
 
@@ -350,6 +354,7 @@ function renderProfiles() {
       prof.provider = sel.value;
       prof.model = defaultModelFor(sel.value);
       modelInp.value = prof.model;
+      keyInp.placeholder = keyPlaceholderFor(sel.value);
       urlInp.classList.toggle("hidden", sel.value !== "custom");
     });
 
@@ -883,7 +888,7 @@ async function loadInitial() {
   quickServerTokenInput.value = s.serverToken || "";
   loadedVoices = savedVoice ? [savedVoice] : [];
 
-  const activeCount = profiles.filter((p) => p.apiKey).length;
+  const activeCount = profiles.filter((p) => p.apiKey || (p.provider === "custom" && p.customBaseUrl && p.model)).length;
   lastApiState = activeCount > 0 ? { kind: "readySimple", count: activeCount } : { kind: "noKey" };
 
   applyUiLanguage(s.uiLang || "vi");
